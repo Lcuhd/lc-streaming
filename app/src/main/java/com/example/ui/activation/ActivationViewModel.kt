@@ -732,6 +732,12 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
      * Evita requisições duplicadas e utiliza os dados em cache quando já carregados sem erro.
      */
     fun ensureCategoriesLoaded(type: CategoryType) {
+        if (type == CategoryType.LIVE) {
+            homeRecentJob?.cancel()
+            homeRecentJob = null
+            _uiState.update { it.copy(isLoadingHomeRecent = false) }
+        }
+
         val catState = _uiState.value.contentCategoriesState ?: return
         val currentList = _uiState.value.lists.firstOrNull { it.id == catState.listId } ?: return
 
