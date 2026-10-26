@@ -284,7 +284,8 @@ private fun WideThreePaneChannelsView(
                     SearchFilterBar(
                         query = categorySearchQuery,
                         onQueryChange = { categorySearchQuery = it },
-                        placeholderText = "Filtrar..."
+                        placeholderText = "Filtrar...",
+                            tvMode = true
                     )
 
                     LazyColumn(
@@ -348,7 +349,8 @@ private fun WideThreePaneChannelsView(
                     SearchFilterBar(
                         query = channelSearchQuery,
                         onQueryChange = { channelSearchQuery = it },
-                        placeholderText = "Filtrar canais..."
+                        placeholderText = "Filtrar canais...",
+                            tvMode = true
                     )
 
                     when {

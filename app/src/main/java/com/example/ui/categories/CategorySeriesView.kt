@@ -218,7 +218,8 @@ private fun WideIntegratedSeriesView(
                     SearchFilterBar(
                         query = categorySearchQuery,
                         onQueryChange = { categorySearchQuery = it },
-                        placeholderText = "Filtrar..."
+                        placeholderText = "Filtrar...",
+                        tvMode = true
                     )
 
                     LazyColumn(
@@ -271,7 +272,8 @@ private fun WideIntegratedSeriesView(
                     SearchFilterBar(
                         query = seriesSearchQuery,
                         onQueryChange = { seriesSearchQuery = it },
-                        placeholderText = "Filtrar séries..."
+                        placeholderText = "Filtrar séries...",
+                        tvMode = true
                     )
 
                     when {

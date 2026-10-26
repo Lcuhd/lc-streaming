@@ -20,9 +20,17 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
@@ -47,9 +55,19 @@ fun SearchFilterBar(
     query: String,
     onQueryChange: (String) -> Unit,
     placeholderText: String = "Pesquisar...",
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tvMode: Boolean = false
 ) {
     val focusManager = LocalFocusManager.current
+    val barFocusRequester = remember { FocusRequester() }
+    val fieldFocusRequester = remember { FocusRequester() }
+    var isEditing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isEditing, tvMode) {
+        if (tvMode && isEditing) {
+            try { fieldFocusRequester.requestFocus() } catch (_: Exception) {}
+        }
+    }
 
     Box(
         modifier = modifier
@@ -58,7 +76,18 @@ fun SearchFilterBar(
             .clip(AppCorners.md)
             .background(TvCardBackground)
             .border(1.dp, TvSurfaceVariant, AppCorners.md)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 10.dp)
+            .then(
+                if (tvMode) Modifier
+                    .focusRequester(barFocusRequester)
+                    .tvFocusable(
+                        shape = AppCorners.md,
+                        focusBorderColor = TvSecondaryBlue,
+                        focusedScale = 1.0f,
+                        onClick = { isEditing = true }
+                    )
+                else Modifier
+            ),
         contentAlignment = Alignment.CenterStart
     ) {
         Row(
@@ -97,8 +126,19 @@ fun SearchFilterBar(
                         fontWeight = FontWeight.Medium
                     ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                    modifier = Modifier.fillMaxWidth()
+                    keyboardActions = KeyboardActions(onSearch = {
+                        if (tvMode) {
+                            isEditing = false
+                            focusManager.clearFocus()
+                            try { barFocusRequester.requestFocus() } catch (_: Exception) {}
+                        } else {
+                            focusManager.clearFocus()
+                        }
+                    }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(fieldFocusRequester)
+                        .focusProperties { canFocus = !tvMode || isEditing }
                 )
             }
 

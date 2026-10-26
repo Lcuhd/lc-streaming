@@ -1047,7 +1047,8 @@ private fun WideIntegratedVodMoviesView(
                     SearchFilterBar(
                         query = categorySearchQuery,
                         onQueryChange = { categorySearchQuery = it },
-                        placeholderText = "Filtrar..."
+                        placeholderText = "Filtrar...",
+                            tvMode = true
                     )
 
                     LazyColumn(
@@ -1099,7 +1100,8 @@ private fun WideIntegratedVodMoviesView(
                     SearchFilterBar(
                         query = movieSearchQuery,
                         onQueryChange = { movieSearchQuery = it },
-                        placeholderText = "Filtrar filmes..."
+                        placeholderText = "Filtrar filmes...",
+                            tvMode = true
                     )
 
                     when {
