@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1427,26 +1428,51 @@ private fun LiveChannelZappingPanel(
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
+    val panelFocusRequester = remember { FocusRequester() }
+
     val initialIndex = remember(categoryChannels, currentStreamId) {
         categoryChannels.indexOfFirst { it.streamId == currentStreamId }.coerceAtLeast(0)
     }
 
-    LaunchedEffect(initialIndex) {
-        if (initialIndex > 0) {
+    var selectedIndex by remember(categoryChannels, currentStreamId) {
+        mutableStateOf(initialIndex)
+    }
+
+    // Trava para evitar que o KeyUp da mesma tecla que abriu o painel dispare o Enter
+    var isConfirmArmed by remember { mutableStateOf(false) }
+    var isConfirmPressedInPanel by remember { mutableStateOf(false) }
+
+    BackHandler {
+        onDismiss()
+    }
+
+    LaunchedEffect(Unit) {
+        delay(60)
+        try {
+            panelFocusRequester.requestFocus()
+        } catch (_: Exception) {
+        }
+        if (categoryChannels.isNotEmpty()) {
             try {
                 listState.scrollToItem((initialIndex - 1).coerceAtLeast(0))
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    LaunchedEffect(selectedIndex) {
+        if (categoryChannels.isNotEmpty()) {
+            try {
+                listState.animateScrollToItem((selectedIndex - 2).coerceAtLeast(0))
+            } catch (_: Exception) {
+            }
         }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x66000000))
-            .clickable(
-                indication = null,
-                interactionSource = remember { MutableInteractionSource() }
-            ) { onDismiss() },
+            .background(Color(0x66000000)),
         contentAlignment = Alignment.CenterStart
     ) {
         Box(
@@ -1456,18 +1482,67 @@ private fun LiveChannelZappingPanel(
                 .fillMaxHeight(0.85f)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xF00A101C))
-                .border(1.dp, TvFocusBorder.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
-                .clickable(
-                    indication = null,
-                    interactionSource = remember { MutableInteractionSource() }
-                ) { }
+                .border(
+                    1.dp,
+                    TvFocusBorder.copy(alpha = 0.6f),
+                    RoundedCornerShape(16.dp)
+                )
+                .focusRequester(panelFocusRequester)
+                .onKeyEvent { keyEvent ->
+                    when (keyEvent.type) {
+                        KeyEventType.KeyDown -> {
+                            when (keyEvent.key) {
+                                Key.DirectionUp -> {
+                                    if (selectedIndex > 0) {
+                                        selectedIndex--
+                                    }
+                                    true
+                                }
+                                Key.DirectionDown -> {
+                                    if (selectedIndex < categoryChannels.lastIndex) {
+                                        selectedIndex++
+                                    }
+                                    true
+                                }
+                                Key.DirectionCenter,
+                                Key.Enter,
+                                Key.NumPadEnter -> {
+                                    if (isConfirmArmed) { isConfirmPressedInPanel = true }
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                        KeyEventType.KeyUp -> {
+                            when (keyEvent.key) {
+                                Key.DirectionCenter,
+                                Key.Enter,
+                                Key.NumPadEnter -> {
+                                    if (!isConfirmArmed) {
+                                        isConfirmArmed = true
+                                        isConfirmPressedInPanel = false
+                                    } else if (isConfirmPressedInPanel) {
+                                        isConfirmPressedInPanel = false
+                                        categoryChannels.getOrNull(selectedIndex)?.let { channel ->
+                                            onSelectChannel(channel)
+                                            onDismiss()
+                                        }
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                        else -> false
+                    }
+                }
+                .focusable()
                 .padding(16.dp)
         ) {
             Column(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Cabeçalho da Box
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1510,44 +1585,44 @@ private fun LiveChannelZappingPanel(
 
                 Spacer(modifier = Modifier.height(2.dp))
 
-                // Lista de Canais Rolável
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(categoryChannels, key = { it.streamId }) { channelItem ->
+                    items(
+                        count = categoryChannels.size,
+                        key = { index -> categoryChannels[index].streamId }
+                    ) { index ->
+                        val channelItem = categoryChannels[index]
                         val isCurrent = channelItem.streamId == currentStreamId
-                        val itemFocusRequester = remember { FocusRequester() }
-
-                        LaunchedEffect(isCurrent) {
-                            if (isCurrent) {
-                                try {
-                                    itemFocusRequester.requestFocus()
-                                } catch (_: Exception) {}
-                            }
-                        }
+                        val isSelected = index == selectedIndex
 
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (isCurrent) Color(0xFF132A4A) else TvSurface)
-                                .border(
-                                    width = if (isCurrent) 1.5.dp else 1.dp,
-                                    color = if (isCurrent) TvSecondaryBlue else TvSurfaceVariant,
-                                    shape = RoundedCornerShape(10.dp)
-                                )
-                                .tvFocusable(
-                                    shape = RoundedCornerShape(10.dp),
-                                    focusBorderColor = Color.White,
-                                    onClick = {
-                                        onSelectChannel(channelItem)
-                                        onDismiss()
+                                .background(
+                                    when {
+                                        isSelected -> Color(0xFF1C3F6E)
+                                        isCurrent -> Color(0xFF132A4A)
+                                        else -> TvSurface
                                     }
                                 )
-                                .focusRequester(itemFocusRequester)
+                                .border(
+                                    width = when {
+                                        isSelected -> 2.dp
+                                        isCurrent -> 1.5.dp
+                                        else -> 1.dp
+                                    },
+                                    color = when {
+                                        isSelected -> Color.White
+                                        isCurrent -> TvSecondaryBlue
+                                        else -> TvSurfaceVariant
+                                    },
+                                    shape = RoundedCornerShape(10.dp)
+                                )
                                 .padding(horizontal = 10.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
@@ -1596,11 +1671,16 @@ private fun LiveChannelZappingPanel(
                                                 fontFamily = FontFamily.Monospace
                                             )
                                         }
+
                                         Text(
                                             text = channelItem.name,
                                             color = Color.White,
                                             fontSize = 13.sp,
-                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                            fontWeight = if (isSelected || isCurrent) {
+                                                FontWeight.Bold
+                                            } else {
+                                                FontWeight.Medium
+                                            },
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
