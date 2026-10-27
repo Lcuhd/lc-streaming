@@ -245,6 +245,18 @@ fun LivePlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (
+                    isLiveTv &&
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED &&
+                    playerState.playbackUrl.substringBefore("?").endsWith(".m3u8", ignoreCase = true)
+                ) {
+                    playbackError = null
+                    isBuffering = true
+                    isPlaying = false
+                    onPlayerStateChange(false, true, null)
+                    onRetryFallbackFormat("ts")
+                    return
+                }
                 isBuffering = false
                 isPlaying = false
                 val errorDesc = when (error.errorCode) {
