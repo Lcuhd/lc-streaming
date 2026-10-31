@@ -1469,10 +1469,21 @@ private fun LiveChannelZappingPanel(
         }
     }
 
+    val selectChannel: (LiveStreamChannel) -> Unit = { channel ->
+        onSelectChannel(channel)
+        onDismiss()
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x66000000)),
+            .background(Color(0x66000000))
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() }
+            ) {
+                onDismiss()
+            },
         contentAlignment = Alignment.CenterStart
     ) {
         Box(
@@ -1487,6 +1498,12 @@ private fun LiveChannelZappingPanel(
                     TvFocusBorder.copy(alpha = 0.6f),
                     RoundedCornerShape(16.dp)
                 )
+                .clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() }
+                ) {
+                    /* Consome toques no painel */
+                }
                 .focusRequester(panelFocusRequester)
                 .onKeyEvent { keyEvent ->
                     when (keyEvent.type) {
@@ -1524,8 +1541,7 @@ private fun LiveChannelZappingPanel(
                                     } else if (isConfirmPressedInPanel) {
                                         isConfirmPressedInPanel = false
                                         categoryChannels.getOrNull(selectedIndex)?.let { channel ->
-                                            onSelectChannel(channel)
-                                            onDismiss()
+                                            selectChannel(channel)
                                         }
                                     }
                                     true
@@ -1623,6 +1639,9 @@ private fun LiveChannelZappingPanel(
                                     },
                                     shape = RoundedCornerShape(10.dp)
                                 )
+                                .clickable {
+                                    selectChannel(channelItem)
+                                }
                                 .padding(horizontal = 10.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
