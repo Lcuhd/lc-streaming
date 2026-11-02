@@ -21,17 +21,20 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -53,6 +57,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lcplayer.windows.model.ActivationStatus
 import com.lcplayer.windows.model.DeviceCredentials
+import com.lcplayer.windows.ui.theme.StatusActiveBg
+import com.lcplayer.windows.ui.theme.StatusActiveBorder
+import com.lcplayer.windows.ui.theme.StatusActiveText
+import com.lcplayer.windows.ui.theme.StatusBlockedBg
+import com.lcplayer.windows.ui.theme.StatusBlockedBorder
+import com.lcplayer.windows.ui.theme.StatusBlockedText
+import com.lcplayer.windows.ui.theme.StatusErrorBg
+import com.lcplayer.windows.ui.theme.StatusErrorBorder
+import com.lcplayer.windows.ui.theme.StatusErrorText
+import com.lcplayer.windows.ui.theme.StatusExpiredBg
+import com.lcplayer.windows.ui.theme.StatusExpiredBorder
+import com.lcplayer.windows.ui.theme.StatusExpiredText
 import com.lcplayer.windows.ui.theme.StatusWaitingBg
 import com.lcplayer.windows.ui.theme.StatusWaitingBorder
 import com.lcplayer.windows.ui.theme.StatusWaitingText
@@ -79,8 +95,8 @@ private fun copyToClipboard(text: String) {
 
 @Composable
 fun ActivationScreen(
-    credentials: DeviceCredentials?,
-    errorMessage: String?,
+    uiState: ActivationUiState,
+    onCheckStatusOnline: () -> Unit,
     onRetryLoad: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -129,13 +145,13 @@ fun ActivationScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            if (errorMessage != null) {
-                // Estado de Erro de Leitura
+            if (uiState.storageErrorMessage != null) {
+                // Estado de Erro de Leitura do Arquivo Local
                 ErrorCard(
-                    errorMessage = errorMessage,
+                    errorMessage = uiState.storageErrorMessage,
                     onRetry = onRetryLoad
                 )
-            } else if (credentials != null) {
+            } else if (uiState.credentials != null) {
                 // Conteúdo Principal da Tela de Ativação
                 Row(
                     modifier = Modifier
@@ -144,13 +160,17 @@ fun ActivationScreen(
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                     verticalAlignment = Alignment.Top
                 ) {
-                    // Coluna Esquerda: Credenciais e Status (65%)
+                    // Coluna Esquerda: Credenciais, Status e Ação de Verificação (65%)
                     Column(
                         modifier = Modifier.weight(1.35f),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         MainCredentialsCard(
-                            credentials = credentials,
+                            credentials = uiState.credentials,
+                            isCheckingOnline = uiState.isCheckingOnline,
+                            isOnlineConfirmed = uiState.isOnlineConfirmed,
+                            networkErrorMessage = uiState.networkErrorMessage,
+                            onCheckStatusOnline = onCheckStatusOnline,
                             onCopied = { msg -> toastMessage = msg }
                         )
                     }
@@ -277,6 +297,10 @@ private fun HeaderBrandBar() {
 @Composable
 private fun MainCredentialsCard(
     credentials: DeviceCredentials,
+    isCheckingOnline: Boolean,
+    isOnlineConfirmed: Boolean,
+    networkErrorMessage: String?,
+    onCheckStatusOnline: () -> Unit,
     onCopied: (String) -> Unit
 ) {
     Surface(
@@ -290,18 +314,65 @@ private fun MainCredentialsCard(
                 .fillMaxWidth()
                 .padding(24.dp)
         ) {
-            Text(
-                text = "Ative seu dispositivo",
-                color = TvTextPrimary,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Informe os dados abaixo no painel do LC Admin para ativar o aplicativo neste computador.",
-                color = TvTextSecondary,
-                fontSize = 13.sp
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Ative seu dispositivo",
+                        color = TvTextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Informe os dados abaixo no painel do LC Admin para ativar o aplicativo neste computador.",
+                        color = TvTextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(16.dp))
+
+                // Botão Discreto de Verificação Manual
+                OutlinedButton(
+                    onClick = onCheckStatusOnline,
+                    enabled = !isCheckingOnline,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = TvSecondaryBlue
+                    ),
+                    modifier = Modifier.border(1.dp, TvPrimaryBlue.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                ) {
+                    if (isCheckingOnline) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = TvSecondaryBlue,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Verificando...",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Verificar Status",
+                            tint = TvSecondaryBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Verificar status",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(20.dp))
 
@@ -329,8 +400,39 @@ private fun MainCredentialsCard(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Badge de Status
-            StatusBadgeCard(status = credentials.status)
+            // Aviso de Erro de Conexão Online (se houver)
+            if (networkErrorMessage != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(StatusErrorBg)
+                        .border(1.dp, StatusErrorBorder.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.WifiOff,
+                        contentDescription = "Erro de Conexão",
+                        tint = StatusErrorText,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Conexão: $networkErrorMessage. Exibindo último status salvo.",
+                        color = StatusErrorText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            // Badge de Status com Indicação se é Online ou Último Salvo
+            StatusBadgeCard(
+                status = credentials.status,
+                isOnlineConfirmed = isOnlineConfirmed
+            )
         }
     }
 }
@@ -396,47 +498,87 @@ private fun CredentialItemBox(
 }
 
 @Composable
-private fun StatusBadgeCard(status: ActivationStatus) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(StatusWaitingBg)
-            .border(1.dp, StatusWaitingBorder, RoundedCornerShape(12.dp))
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
+private fun StatusBadgeCard(
+    status: ActivationStatus,
+    isOnlineConfirmed: Boolean
+) {
+    val (bgColor, borderColor, textColor, icon) = getStatusStyle(status)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
             modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(StatusWaitingBorder.copy(alpha = 0.2f)),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(bgColor)
+                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Default.HourglassEmpty,
-                contentDescription = status.title,
-                tint = StatusWaitingText,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        Spacer(modifier = Modifier.width(14.dp))
-        Column {
-            Text(
-                text = status.title,
-                color = StatusWaitingText,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = status.description,
-                color = TvTextSecondary,
-                fontSize = 12.sp
-            )
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(borderColor.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = status.title,
+                    tint = textColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = status.title,
+                        color = textColor,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    // Tag de confirmação Online x Cache Salvo
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(TvSurfaceVariant)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = if (isOnlineConfirmed) "Verificado online" else "Último status conhecido",
+                            color = if (isOnlineConfirmed) Color(0xFF00E676) else TvTextMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = status.description,
+                    color = TvTextSecondary,
+                    fontSize = 12.sp
+                )
+            }
         }
     }
 }
+
+private fun getStatusStyle(status: ActivationStatus): Tuple4<Color, Color, Color, ImageVector> {
+    return when (status) {
+        ActivationStatus.ACTIVE -> Tuple4(StatusActiveBg, StatusActiveBorder, StatusActiveText, Icons.Default.CheckCircle)
+        ActivationStatus.WAITING_ACTIVATION -> Tuple4(StatusWaitingBg, StatusWaitingBorder, StatusWaitingText, Icons.Default.HourglassEmpty)
+        ActivationStatus.BLOCKED -> Tuple4(StatusBlockedBg, StatusBlockedBorder, StatusBlockedText, Icons.Default.Block)
+        ActivationStatus.EXPIRED -> Tuple4(StatusExpiredBg, StatusExpiredBorder, StatusExpiredText, Icons.Default.Schedule)
+        ActivationStatus.CONNECTION_ERROR -> Tuple4(StatusErrorBg, StatusErrorBorder, StatusErrorText, Icons.Default.WifiOff)
+    }
+}
+
+private data class Tuple4<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 @Composable
 private fun InstructionsCard() {

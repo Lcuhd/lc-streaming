@@ -1,44 +1,31 @@
 package com.lcplayer.windows
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
-import com.lcplayer.windows.identity.IdentityCorruptedException
-import com.lcplayer.windows.identity.IdentityStorageException
 import com.lcplayer.windows.identity.WindowsIdentityStorage
-import com.lcplayer.windows.model.DeviceCredentials
+import com.lcplayer.windows.network.WindowsLcAdminApiClient
+import com.lcplayer.windows.repository.WindowsDeviceRepository
 import com.lcplayer.windows.ui.ActivationScreen
+import com.lcplayer.windows.ui.ActivationViewModel
 import com.lcplayer.windows.ui.theme.LCPlayerTheme
 
 fun main() = application {
-    val identityStorage = remember { WindowsIdentityStorage() }
-
-    var credentials by remember { mutableStateOf<DeviceCredentials?>(null) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    fun loadIdentity() {
-        try {
-            errorMessage = null
-            credentials = identityStorage.getOrInitializeCredentials()
-        } catch (e: IdentityCorruptedException) {
-            credentials = null
-            errorMessage = "O arquivo de identidade salvo (%APPDATA%\\LCPlayer\\identity.json) está corrompido ou com formato inválido. Por razões de segurança, os dados existentes não foram sobrescritos."
-        } catch (e: IdentityStorageException) {
-            credentials = null
-            errorMessage = "Falha de acesso ao armazenamento de identidade do sistema (%APPDATA%\\LCPlayer). Verifique as permissões da pasta."
-        } catch (e: Exception) {
-            credentials = null
-            errorMessage = "Erro inesperado ao inicializar a identidade do dispositivo."
-        }
+    val repository = remember {
+        val identityStorage = WindowsIdentityStorage()
+        val apiClient = WindowsLcAdminApiClient()
+        WindowsDeviceRepository(identityStorage, apiClient)
     }
 
-    remember { loadIdentity() }
+    val viewModel = remember { ActivationViewModel(repository) }
+    remember { viewModel.initialize() }
+
+    val uiState by viewModel.uiState.collectAsState()
 
     Window(
         onCloseRequest = ::exitApplication,
@@ -47,9 +34,9 @@ fun main() = application {
     ) {
         LCPlayerTheme {
             ActivationScreen(
-                credentials = credentials,
-                errorMessage = errorMessage,
-                onRetryLoad = { loadIdentity() }
+                uiState = uiState,
+                onCheckStatusOnline = { viewModel.checkStatusOnline() },
+                onRetryLoad = { viewModel.initialize() }
             )
         }
     }

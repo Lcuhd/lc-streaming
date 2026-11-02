@@ -33,6 +33,10 @@ val StatusBlockedBg = Color(0x26FF3D71)
 val StatusBlockedBorder = Color(0xFFFF3D71)
 val StatusBlockedText = Color(0xFFFF5376)
 
+val StatusExpiredBg = Color(0x26FF7043)
+val StatusExpiredBorder = Color(0xFFFF7043)
+val StatusExpiredText = Color(0xFFFF8A65)
+
 val StatusErrorBg = Color(0x26FF5252)
 val StatusErrorBorder = Color(0xFFFF5252)
 val StatusErrorText = Color(0xFFFF6E6E)

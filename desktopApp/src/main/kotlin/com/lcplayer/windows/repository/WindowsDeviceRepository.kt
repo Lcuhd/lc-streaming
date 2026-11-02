@@ -4,6 +4,7 @@ import com.lcplayer.windows.identity.WindowsIdentityStorage
 import com.lcplayer.windows.model.DeviceCredentials
 import com.lcplayer.windows.network.WindowsLcAdminApiClient
 import com.lcplayer.windows.network.WindowsLcAdminResponse
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -18,20 +19,21 @@ import kotlinx.coroutines.withContext
  * 2. RESILIÊNCIA EM FALHAS DE REDE/HTTP:
  *    - Em erros de conexão, timeouts, HTTP 4xx, 5xx ou respostas malformadas, o último status conhecido no disco NÃO é sobrescrito.
  * 3. EXECUÇÃO ASSÍNCRONA:
- *    - Todas as chamadas de I/O de disco e rede rodam no Dispatchers.IO.
+ *    - Chamadas de I/O de disco e rede rodam no ioDispatcher (Dispatchers.IO por padrão).
  * 4. PRIVACIDADE E SEGURANÇA:
  *    - Não registra credenciais, chaves ou conteúdos sensíveis em logs.
  */
 class WindowsDeviceRepository(
     private val identityStorage: WindowsIdentityStorage = WindowsIdentityStorage(),
-    private val apiClient: WindowsLcAdminApiClient = WindowsLcAdminApiClient()
+    private val apiClient: WindowsLcAdminApiClient = WindowsLcAdminApiClient(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
     /**
      * Retorna as credenciais persistidas locais.
      * Reutiliza a identidade existente e NUNCA gera novas credenciais se já existir uma identidade válida no disco.
      */
-    suspend fun getDeviceCredentials(): DeviceCredentials = withContext(Dispatchers.IO) {
+    suspend fun getDeviceCredentials(): DeviceCredentials = withContext(ioDispatcher) {
         identityStorage.getOrInitializeCredentials()
     }
 
@@ -41,7 +43,7 @@ class WindowsDeviceRepository(
      * Em respostas com sucesso da API, atualiza o status salvo no disco mantendo Device ID, KEY e createdAt intactos.
      * Em erros de rede ou respostas inválidas, preserva o status salvo sem alterar o disco.
      */
-    suspend fun checkDeviceStatusOnline(): WindowsLcAdminResponse = withContext(Dispatchers.IO) {
+    suspend fun checkDeviceStatusOnline(): WindowsLcAdminResponse = withContext(ioDispatcher) {
         val credentials = identityStorage.getOrInitializeCredentials()
         val response = apiClient.checkDeviceStatus(credentials.deviceId, credentials.key)
 

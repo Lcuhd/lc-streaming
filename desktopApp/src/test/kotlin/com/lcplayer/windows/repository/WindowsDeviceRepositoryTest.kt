@@ -4,6 +4,7 @@ import com.lcplayer.windows.identity.WindowsIdentityStorage
 import com.lcplayer.windows.model.ActivationStatus
 import com.lcplayer.windows.network.WindowsLcAdminApiClient
 import com.lcplayer.windows.network.WindowsLcAdminResponse
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -38,7 +39,7 @@ class WindowsDeviceRepositoryTest {
         tempDir = createTempDir()
         identityStorage = WindowsIdentityStorage(tempDir)
         apiClient = WindowsLcAdminApiClient(baseUrl = baseUrl)
-        repository = WindowsDeviceRepository(identityStorage, apiClient)
+        repository = WindowsDeviceRepository(identityStorage, apiClient, Dispatchers.Unconfined)
     }
 
     @AfterTest
@@ -48,142 +49,153 @@ class WindowsDeviceRepositoryTest {
     }
 
     @Test
-    fun testGetDeviceCredentialsReusesExistingIdentity() = runBlocking {
-        val creds1 = repository.getDeviceCredentials()
-        val creds2 = repository.getDeviceCredentials()
+    fun testGetDeviceCredentialsReusesExistingIdentity() {
+        runBlocking {
+            val creds1 = repository.getDeviceCredentials()
+            val creds2 = repository.getDeviceCredentials()
 
-        assertEquals(creds1.deviceId, creds2.deviceId)
-        assertEquals(creds1.key, creds2.key)
+            assertEquals(creds1.deviceId, creds2.deviceId)
+            assertEquals(creds1.key, creds2.key)
+        }
     }
 
     @Test
-    fun testCheckDeviceStatusOnlineSuccessActiveUpdatesLocalStorage() = runBlocking {
-        val initialCreds = repository.getDeviceCredentials()
-        assertEquals(ActivationStatus.WAITING_ACTIVATION, initialCreds.status)
+    fun testCheckDeviceStatusOnlineSuccessActiveUpdatesLocalStorage() {
+        runBlocking {
+            val initialCreds = repository.getDeviceCredentials()
+            assertEquals(ActivationStatus.WAITING_ACTIVATION, initialCreds.status)
 
-        mockWebServer.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .setHeader("Content-Type", "application/json")
-                .setBody("""{"status": "active"}""")
-        )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"status": "active"}""")
+            )
 
-        val response = repository.checkDeviceStatusOnline()
+            val response = repository.checkDeviceStatusOnline()
 
-        assertTrue(response is WindowsLcAdminResponse.Success)
-        assertEquals(ActivationStatus.ACTIVE, response.activationStatus)
+            assertTrue(response is WindowsLcAdminResponse.Success)
+            assertEquals(ActivationStatus.ACTIVE, response.activationStatus)
 
-        // Verifica que o arquivo no disco foi atualizado para ACTIVE
-        val updatedCreds = repository.getDeviceCredentials()
-        assertEquals(ActivationStatus.ACTIVE, updatedCreds.status)
-        assertEquals(initialCreds.deviceId, updatedCreds.deviceId)
-        assertEquals(initialCreds.key, updatedCreds.key)
-        assertEquals(initialCreds.createdAt, updatedCreds.createdAt)
+            val updatedCreds = repository.getDeviceCredentials()
+            assertEquals(ActivationStatus.ACTIVE, updatedCreds.status)
+            assertEquals(initialCreds.deviceId, updatedCreds.deviceId)
+            assertEquals(initialCreds.key, updatedCreds.key)
+            assertEquals(initialCreds.createdAt, updatedCreds.createdAt)
+        }
     }
 
     @Test
-    fun testCheckDeviceStatusOnlineSuccessWaitingUpdatesLocalStorage() = runBlocking {
-        repository.getDeviceCredentials()
+    fun testCheckDeviceStatusOnlineSuccessWaitingUpdatesLocalStorage() {
+        runBlocking {
+            repository.getDeviceCredentials()
 
-        mockWebServer.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .setHeader("Content-Type", "application/json")
-                .setBody("""{"status": "pending"}""")
-        )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"status": "pending"}""")
+            )
 
-        val response = repository.checkDeviceStatusOnline()
+            val response = repository.checkDeviceStatusOnline()
 
-        assertTrue(response is WindowsLcAdminResponse.Success)
-        assertEquals(ActivationStatus.WAITING_ACTIVATION, response.activationStatus)
+            assertTrue(response is WindowsLcAdminResponse.Success)
+            assertEquals(ActivationStatus.WAITING_ACTIVATION, response.activationStatus)
 
-        val updatedCreds = repository.getDeviceCredentials()
-        assertEquals(ActivationStatus.WAITING_ACTIVATION, updatedCreds.status)
+            val updatedCreds = repository.getDeviceCredentials()
+            assertEquals(ActivationStatus.WAITING_ACTIVATION, updatedCreds.status)
+        }
     }
 
     @Test
-    fun testCheckDeviceStatusOnlineSuccessBlockedUpdatesLocalStorage() = runBlocking {
-        repository.getDeviceCredentials()
+    fun testCheckDeviceStatusOnlineSuccessBlockedUpdatesLocalStorage() {
+        runBlocking {
+            repository.getDeviceCredentials()
 
-        mockWebServer.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .setHeader("Content-Type", "application/json")
-                .setBody("""{"status": "blocked"}""")
-        )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"status": "blocked"}""")
+            )
 
-        val response = repository.checkDeviceStatusOnline()
+            val response = repository.checkDeviceStatusOnline()
 
-        assertTrue(response is WindowsLcAdminResponse.Success)
-        assertEquals(ActivationStatus.BLOCKED, response.activationStatus)
+            assertTrue(response is WindowsLcAdminResponse.Success)
+            assertEquals(ActivationStatus.BLOCKED, response.activationStatus)
 
-        val updatedCreds = repository.getDeviceCredentials()
-        assertEquals(ActivationStatus.BLOCKED, updatedCreds.status)
+            val updatedCreds = repository.getDeviceCredentials()
+            assertEquals(ActivationStatus.BLOCKED, updatedCreds.status)
+        }
     }
 
     @Test
-    fun testCheckDeviceStatusOnlineSuccessExpiredUpdatesLocalStorage() = runBlocking {
-        repository.getDeviceCredentials()
+    fun testCheckDeviceStatusOnlineSuccessExpiredUpdatesLocalStorage() {
+        runBlocking {
+            repository.getDeviceCredentials()
 
-        mockWebServer.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .setHeader("Content-Type", "application/json")
-                .setBody("""{"status": "expired"}""")
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"status": "expired"}""")
         )
 
-        val response = repository.checkDeviceStatusOnline()
+            val response = repository.checkDeviceStatusOnline()
 
-        assertTrue(response is WindowsLcAdminResponse.Success)
-        assertEquals(ActivationStatus.EXPIRED, response.activationStatus)
+            assertTrue(response is WindowsLcAdminResponse.Success)
+            assertEquals(ActivationStatus.EXPIRED, response.activationStatus)
 
-        val updatedCreds = repository.getDeviceCredentials()
-        assertEquals(ActivationStatus.EXPIRED, updatedCreds.status)
+            val updatedCreds = repository.getDeviceCredentials()
+            assertEquals(ActivationStatus.EXPIRED, updatedCreds.status)
+        }
     }
 
     @Test
-    fun testCheckDeviceStatusOnlineNetworkErrorPreservesPreviousLocalStorage() = runBlocking {
-        // Define o status inicial no disco como ACTIVE
-        identityStorage.getOrInitializeCredentials()
-        identityStorage.updateStatus(ActivationStatus.ACTIVE, System.currentTimeMillis())
+    fun testCheckDeviceStatusOnlineNetworkErrorPreservesPreviousLocalStorage() {
+        runBlocking {
+            identityStorage.getOrInitializeCredentials()
+            identityStorage.updateStatus(ActivationStatus.ACTIVE, System.currentTimeMillis())
 
-        mockWebServer.shutdown() // Força falha de rede/conexão
+            mockWebServer.shutdown()
 
-        val response = repository.checkDeviceStatusOnline()
+            val response = repository.checkDeviceStatusOnline()
 
-        assertTrue(response is WindowsLcAdminResponse.Error)
-        assertTrue(response.isNetworkOrTimeout)
+            assertTrue(response is WindowsLcAdminResponse.Error)
+            assertTrue(response.isNetworkOrTimeout)
 
-        // Garante que o status no disco PERMANECE como ACTIVE e NÃO foi sobrescrito
-        val recheckedCreds = repository.getDeviceCredentials()
-        assertEquals(
-            ActivationStatus.ACTIVE,
-            recheckedCreds.status,
-            "Em falhas de rede, o status salvo anteriormente não deve ser alterado"
-        )
+            val recheckedCreds = repository.getDeviceCredentials()
+            assertEquals(
+                ActivationStatus.ACTIVE,
+                recheckedCreds.status,
+                "Em falhas de rede, o status salvo anteriormente não deve ser alterado"
+            )
+        }
     }
 
     @Test
-    fun testCheckDeviceStatusOnlineHttp400PreservesPreviousLocalStorage() = runBlocking {
-        identityStorage.getOrInitializeCredentials()
-        identityStorage.updateStatus(ActivationStatus.ACTIVE, System.currentTimeMillis())
+    fun testCheckDeviceStatusOnlineHttp400PreservesPreviousLocalStorage() {
+        runBlocking {
+            identityStorage.getOrInitializeCredentials()
+            identityStorage.updateStatus(ActivationStatus.ACTIVE, System.currentTimeMillis())
 
-        mockWebServer.enqueue(
-            MockResponse()
-                .setResponseCode(400)
-                .setBody("""{"error": "bad_request"}""")
-        )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(400)
+                    .setBody("""{"error": "bad_request"}""")
+            )
 
-        val response = repository.checkDeviceStatusOnline()
+            val response = repository.checkDeviceStatusOnline()
 
-        assertTrue(response is WindowsLcAdminResponse.Error)
-        assertEquals(400, response.httpCode)
+            assertTrue(response is WindowsLcAdminResponse.Error)
+            assertEquals(400, response.httpCode)
 
-        val recheckedCreds = repository.getDeviceCredentials()
-        assertEquals(
-            ActivationStatus.ACTIVE,
-            recheckedCreds.status,
-            "Em erros HTTP 400, o status salvo anteriormente não deve ser alterado"
-        )
+            val recheckedCreds = repository.getDeviceCredentials()
+            assertEquals(
+                ActivationStatus.ACTIVE,
+                recheckedCreds.status,
+                "Em erros HTTP 400, o status salvo anteriormente não deve ser alterado"
+            )
+        }
     }
 }
