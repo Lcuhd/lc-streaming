@@ -15,8 +15,10 @@ dependencies {
   implementation(compose.material3)
   implementation(compose.materialIconsExtended)
   implementation("org.json:json:20240303")
+  implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
   testImplementation(kotlin("test"))
+  testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
 
 tasks.test {
