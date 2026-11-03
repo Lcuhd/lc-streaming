@@ -42,7 +42,7 @@ class ActivationViewModelTest {
         tempDir = createTempDir()
         identityStorage = WindowsIdentityStorage(tempDir)
         apiClient = WindowsLcAdminApiClient(baseUrl = baseUrl)
-        repository = WindowsDeviceRepository(identityStorage, apiClient, Dispatchers.Unconfined)
+        repository = WindowsDeviceRepository(identityStorage, apiClient, ioDispatcher = Dispatchers.Unconfined)
     }
 
     @AfterTest
@@ -206,7 +206,7 @@ class ActivationViewModelTest {
             assertTrue(state.listSummaries.isEmpty())
             assertNull(state.listErrorMessage)
             assertNull(state.selectedListId)
-            assertFalse(state.isHomeActive) // Exibe tela Minhas Listas com estado vazio
+            assertFalse(state.isHomeActive)
         }
     }
 
@@ -233,7 +233,7 @@ class ActivationViewModelTest {
             assertTrue(state.listSummaries.isEmpty())
             assertNotNull(state.listErrorMessage)
             assertEquals("Serviço temporariamente indisponível", state.listErrorMessage)
-            assertFalse(state.isHomeActive) // Exibe tela Minhas Listas com erro
+            assertFalse(state.isHomeActive)
         }
     }
 
@@ -256,7 +256,7 @@ class ActivationViewModelTest {
 
             val state = viewModel.uiState.value
             assertEquals("101", state.selectedListId)
-            assertTrue(state.isHomeActive, "Com exatamente 1 lista ativa, deve entrar automaticamente na Home")
+            assertTrue(state.isHomeActive)
         }
     }
 
@@ -280,7 +280,7 @@ class ActivationViewModelTest {
             val state = viewModel.uiState.value
             assertEquals(2, state.listSummaries.size)
             assertNull(state.primaryListId)
-            assertFalse(state.isHomeActive, "Com 2+ listas e sem principal salva, deve abrir Minhas Listas")
+            assertFalse(state.isHomeActive)
         }
     }
 
@@ -306,14 +306,14 @@ class ActivationViewModelTest {
             val state = viewModel.uiState.value
             assertEquals("102", state.selectedListId)
             assertEquals("102", state.primaryListId)
-            assertTrue(state.isHomeActive, "Com preferência principal válida, deve abrir automaticamente a Home")
+            assertTrue(state.isHomeActive)
         }
     }
 
     @Test
     fun testPrimaryListInvalidatedWhenRemovedOnServer() {
         runBlocking {
-            repository.savePrimaryListId("999") // ID inexistente no servidor
+            repository.savePrimaryListId("999")
 
             mockWebServer.enqueue(
                 MockResponse()
@@ -330,8 +330,8 @@ class ActivationViewModelTest {
             viewModel.initialize()
 
             val state = viewModel.uiState.value
-            assertNull(state.primaryListId, "Preferência inválida deve ser anulada")
-            assertFalse(state.isHomeActive, "Preferência removida deve solicitar escolha em Minhas Listas")
+            assertNull(state.primaryListId)
+            assertFalse(state.isHomeActive)
             assertNull(repository.getPrimaryListId())
         }
     }
@@ -388,7 +388,7 @@ class ActivationViewModelTest {
 
             val stateAfter = viewModel.uiState.value
             assertFalse(stateAfter.isHomeActive)
-            assertEquals("102", stateAfter.primaryListId) // Mantém preferência salva intacta
+            assertEquals("102", stateAfter.primaryListId)
         }
     }
 

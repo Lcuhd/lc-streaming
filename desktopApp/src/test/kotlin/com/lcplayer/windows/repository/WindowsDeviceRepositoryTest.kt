@@ -4,8 +4,11 @@ import com.lcplayer.windows.identity.WindowsIdentityStorage
 import com.lcplayer.windows.model.ActivationStatus
 import com.lcplayer.windows.model.DeviceListModel
 import com.lcplayer.windows.model.ListStatus
+import com.lcplayer.windows.model.LiveCategoriesResult
+import com.lcplayer.windows.model.LiveStreamsResult
 import com.lcplayer.windows.network.WindowsLcAdminApiClient
 import com.lcplayer.windows.network.WindowsLcAdminListsResponse
+import com.lcplayer.windows.network.XtreamLiveClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
@@ -27,6 +30,7 @@ class WindowsDeviceRepositoryTest {
     private lateinit var tempDir: File
     private lateinit var identityStorage: WindowsIdentityStorage
     private lateinit var apiClient: WindowsLcAdminApiClient
+    private lateinit var xtreamClient: XtreamLiveClient
     private lateinit var repository: WindowsDeviceRepository
 
     private fun createTempDir(): File {
@@ -45,7 +49,8 @@ class WindowsDeviceRepositoryTest {
         tempDir = createTempDir()
         identityStorage = WindowsIdentityStorage(tempDir)
         apiClient = WindowsLcAdminApiClient(baseUrl = baseUrl)
-        repository = WindowsDeviceRepository(identityStorage, apiClient, Dispatchers.Unconfined)
+        xtreamClient = XtreamLiveClient()
+        repository = WindowsDeviceRepository(identityStorage, apiClient, xtreamClient, Dispatchers.Unconfined)
     }
 
     @AfterTest
@@ -61,6 +66,13 @@ class WindowsDeviceRepositoryTest {
 
         assertEquals(creds1.deviceId, creds2.deviceId)
         assertEquals(creds1.key, creds2.key)
+    }
+
+    @Test
+    fun testNoAutomaticXtreamRequestsOnStartup() = runBlocking {
+        repository.getDeviceCredentials()
+        // Inicialização e recuperação de identidade/credenciais não devem disparar nenhuma requisição Xtream
+        assertEquals(0, mockWebServer.requestCount)
     }
 
     @Test
@@ -146,6 +158,287 @@ class WindowsDeviceRepositoryTest {
         // Confirma atualização do status no disco para ACTIVE
         val updatedCreds = repository.getDeviceCredentials()
         assertEquals(ActivationStatus.ACTIVE, updatedCreds.status)
+    }
+
+    @Test
+    fun testFetchLiveCategoriesForActiveListSuccess() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Teste",
+              "source_name": "Servidor Mock",
+              "dns": "$serverUrl",
+              "username": "usr101",
+              "password": "pwd101",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        // Enfileira resposta para a requisição Xtream get_live_categories
+        val categoriesJson = """
+        [
+          {"category_id": "1", "category_name": "Canais Aovivo"},
+          {"category_id": "2", "category_name": "Esportes"}
+        ]
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(categoriesJson)
+        )
+
+        val categoriesResult = repository.fetchLiveCategoriesForList("101")
+
+        assertTrue(categoriesResult is LiveCategoriesResult.Success)
+        assertEquals(2, categoriesResult.categories.size)
+        assertEquals("1", categoriesResult.categories[0].id)
+        assertEquals("Canais Aovivo", categoriesResult.categories[0].name)
+    }
+
+    @Test
+    fun testEmptyOrMissingListIdDoesNotFallbackToAnotherList() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Ativa Valida",
+              "dns": "$serverUrl",
+              "username": "usr101",
+              "password": "pwd101",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+        val initialReqCount = mockWebServer.requestCount
+
+        // 1. Passar ID em branco deve retornar AuthError sem consultar servidor
+        val emptyResult = repository.fetchLiveCategoriesForList("")
+        assertTrue(emptyResult is LiveCategoriesResult.AuthError)
+        assertEquals("Identificador de lista não fornecido", emptyResult.displayMessage)
+
+        // 2. Passar ID inexistente deve retornar AuthError sem consultar servidor
+        val missingResult = repository.fetchLiveCategoriesForList("invalid_id_999")
+        assertTrue(missingResult is LiveCategoriesResult.AuthError)
+        assertEquals("Lista selecionada não encontrada ou não autorizada", missingResult.displayMessage)
+
+        // Confirma que nenhuma nova requisição Xtream foi disparada ao servidor
+        assertEquals(initialReqCount, mockWebServer.requestCount)
+    }
+
+    @Test
+    fun testFetchLiveStreamsForCategoryIsolation() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista 1",
+              "dns": "$serverUrl",
+              "username": "usr101",
+              "password": "pwd101",
+              "status": "active"
+            },
+            {
+              "id": "102",
+              "title": "Lista 2",
+              "dns": "$serverUrl",
+              "username": "usr102",
+              "password": "pwd102",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        // Confirma que foram feitas 2 requisições (/device-status e /device-lists)
+        mockWebServer.takeRequest()
+        mockWebServer.takeRequest()
+
+        val streamsJson = """
+        [
+          {"stream_id": "500", "name": "Canal 500", "category_id": "10"}
+        ]
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(streamsJson)
+        )
+
+        val streamsResult = repository.fetchLiveStreamsForCategory("102", "10", "Esportes")
+
+        assertTrue(streamsResult is LiveStreamsResult.Success)
+        assertEquals(1, streamsResult.channels.size)
+        assertEquals("500", streamsResult.channels[0].streamId)
+
+        // Valida que a requisição utilizou as credenciais da lista '102' (usr102 / pwd102)
+        val xtreamReq = mockWebServer.takeRequest(2, TimeUnit.SECONDS)
+        assertNotNull(xtreamReq)
+        assertTrue(xtreamReq.path?.contains("username=usr102") == true, "A requisição deve utilizar as credenciais da lista '102'")
+        assertTrue(xtreamReq.path?.contains("password=pwd102") == true)
+    }
+
+    @Test
+    fun testRevocationDuringInFlightQueryPreventsDeliveringOldResult() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        // 1ª checagem: Ativo com lista 101
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista 101",
+              "dns": "$serverUrl",
+              "username": "usr101",
+              "password": "pwd101",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        // 2. Simula revogação da lista no repositório (ex: dispositivo bloqueado em nova verificação)
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "blocked"}""")
+        )
+
+        // Executa re-checagem que limpa inMemoryLists
+        repository.checkDeviceStatusAndListsOnline()
+
+        // Tenta consultar categorias para a lista '101' revogada
+        val resultRevoked = repository.fetchLiveCategoriesForList("101")
+
+        assertTrue(resultRevoked is LiveCategoriesResult.AuthError)
+        assertEquals("Lista selecionada não encontrada ou não autorizada", resultRevoked.displayMessage)
+    }
+
+    @Test
+    fun testFetchLiveStreamsPropagatesErrorSafely() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista 1",
+              "dns": "$serverUrl",
+              "username": "usr101",
+              "password": "pwd101",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        mockWebServer.takeRequest()
+        mockWebServer.takeRequest()
+
+        // Retorna HTTP 500 Internal Server Error na chamada do Xtream
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(500)
+                .setBody("""{"error": "server failure"}""")
+        )
+
+        val streamsResult = repository.fetchLiveStreamsForCategory("101", "10", "Esportes")
+
+        assertTrue(streamsResult is LiveStreamsResult.NetworkError)
+        assertEquals("Servidor retornou erro HTTP 500", streamsResult.displayMessage)
+        assertFalse(streamsResult.displayMessage.contains("usr101"), "Mensagem de erro não deve expor o usuário")
+        assertFalse(streamsResult.displayMessage.contains("pwd101"), "Mensagem de erro não deve expor a senha")
     }
 
     @Test
