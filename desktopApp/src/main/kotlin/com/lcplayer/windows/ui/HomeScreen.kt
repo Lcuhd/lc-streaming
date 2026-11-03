@@ -78,12 +78,13 @@ enum class TvSideNavItem {
 @Composable
 fun HomeScreen(
     uiState: ActivationUiState,
+    onOpenNavSection: (AppNavSection) -> Unit,
     onReturnToLists: () -> Unit,
     onRefreshLists: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showCredentialsModal by remember { mutableStateOf(false) }
-    var selectedNavItem by remember { mutableStateOf(TvSideNavItem.HOME) }
+    var selectedNavItem by remember { mutableStateOf<TvSideNavItem>(TvSideNavItem.HOME) }
     var infoNoticeMessage by remember { mutableStateOf<String?>(null) }
 
     val activeListSummary = uiState.listSummaries.firstOrNull { it.id == uiState.selectedListId }
@@ -132,15 +133,12 @@ fun HomeScreen(
                             selectedNavItem = TvSideNavItem.HOME
                         }
                         TvSideNavItem.LIVE -> {
-                            // Mantém Início selecionado; exibe aviso temporário sem simular navegação falsa
-                            infoNoticeMessage = "Seção em breve: TV Online"
+                            onOpenNavSection(AppNavSection.LIVE_TV)
                         }
                         TvSideNavItem.VOD -> {
-                            // Mantém Início selecionado; exibe aviso temporário sem simular navegação falsa
                             infoNoticeMessage = "Seção em breve: Filmes VOD"
                         }
                         TvSideNavItem.SERIES -> {
-                            // Mantém Início selecionado; exibe aviso temporário sem simular navegação falsa
                             infoNoticeMessage = "Seção em breve: Séries"
                         }
                         TvSideNavItem.REFRESH -> {
@@ -219,7 +217,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun TvSideNavRail(
+internal fun TvSideNavRail(
     selectedItem: TvSideNavItem,
     isRefreshing: Boolean,
     onSelectItem: (TvSideNavItem) -> Unit
@@ -388,7 +386,7 @@ private fun TvSideNavButton(
 }
 
 @Composable
-private fun CompactCategoriesHeaderBar(
+internal fun CompactCategoriesHeaderBar(
     listTitle: String,
     sourceName: String,
     isConnected: Boolean,

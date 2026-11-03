@@ -16,8 +16,10 @@ import com.lcplayer.windows.repository.WindowsDeviceRepository
 import com.lcplayer.windows.ui.ActivationScreen
 import com.lcplayer.windows.ui.ActivationUiState
 import com.lcplayer.windows.ui.ActivationViewModel
+import com.lcplayer.windows.ui.AppNavSection
 import com.lcplayer.windows.ui.DeviceListsScreen
 import com.lcplayer.windows.ui.HomeScreen
+import com.lcplayer.windows.ui.LiveTvScreen
 import com.lcplayer.windows.ui.theme.LCPlayerTheme
 
 fun main() = application {
@@ -44,7 +46,10 @@ fun main() = application {
                 onRetryLoad = { viewModel.initialize() },
                 onSelectListAndOpenHome = { listId -> viewModel.selectListAndOpenHome(listId) },
                 onTogglePrimaryList = { listId -> viewModel.togglePrimaryList(listId) },
-                onReturnToListsFromHome = { viewModel.returnToListsFromHome() }
+                onReturnToListsFromHome = { viewModel.returnToListsFromHome() },
+                onOpenNavSection = { section -> viewModel.openNavSection(section) },
+                onSelectLiveCategory = { categoryId -> viewModel.selectLiveCategory(categoryId) },
+                onRefreshLiveCategories = { viewModel.loadLiveCategoriesForSelectedList(forceRefresh = true) }
             )
         }
     }
@@ -57,7 +62,10 @@ private fun MainAppContent(
     onRetryLoad: () -> Unit,
     onSelectListAndOpenHome: (String) -> Unit,
     onTogglePrimaryList: (String) -> Unit,
-    onReturnToListsFromHome: () -> Unit
+    onReturnToListsFromHome: () -> Unit,
+    onOpenNavSection: (AppNavSection) -> Unit,
+    onSelectLiveCategory: (String) -> Unit,
+    onRefreshLiveCategories: () -> Unit
 ) {
     // Permite entrada na navegação quando o dispositivo for ativado online (ACTIVE)
     val isDeviceActiveOnline = uiState.isOnlineConfirmed &&
@@ -65,11 +73,25 @@ private fun MainAppContent(
 
     if (isDeviceActiveOnline) {
         if (uiState.isHomeActive) {
-            HomeScreen(
-                uiState = uiState,
-                onReturnToLists = onReturnToListsFromHome,
-                onRefreshLists = onCheckStatusOnline
-            )
+            when (uiState.currentNavSection) {
+                AppNavSection.LIVE_TV -> {
+                    LiveTvScreen(
+                        uiState = uiState,
+                        onOpenNavSection = onOpenNavSection,
+                        onSelectCategory = onSelectLiveCategory,
+                        onRefreshCategories = onRefreshLiveCategories,
+                        onReturnToLists = onReturnToListsFromHome
+                    )
+                }
+                else -> {
+                    HomeScreen(
+                        uiState = uiState,
+                        onOpenNavSection = onOpenNavSection,
+                        onReturnToLists = onReturnToListsFromHome,
+                        onRefreshLists = onCheckStatusOnline
+                    )
+                }
+            }
         } else {
             DeviceListsScreen(
                 uiState = uiState,
