@@ -50,9 +50,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lcplayer.windows.model.ActivationStatus
@@ -428,7 +432,7 @@ private fun MainCredentialsCard(
                 Spacer(modifier = Modifier.height(12.dp))
             }
 
-            // Badge de Status com Indicação se é Online ou Último Salvo
+            // Badge de Status
             StatusBadgeCard(
                 status = credentials.status,
                 isOnlineConfirmed = isOnlineConfirmed
@@ -602,10 +606,19 @@ private fun InstructionsCard() {
             )
             Spacer(modifier = Modifier.height(14.dp))
 
+            val step1Description = buildAnnotatedString {
+                withStyle(style = SpanStyle(color = TvTextMuted)) {
+                    append("Entre em ")
+                }
+                withStyle(style = SpanStyle(color = TvTextPrimary, fontWeight = FontWeight.SemiBold)) {
+                    append("https://lcstreaming.com.br")
+                }
+            }
+
             InstructionStepItem(
                 number = "1",
                 title = "Acesse o painel web",
-                description = "Entre no painel do LC Admin ou contate o suporte."
+                annotatedDescription = step1Description
             )
             Spacer(modifier = Modifier.height(12.dp))
             InstructionStepItem(
@@ -627,7 +640,8 @@ private fun InstructionsCard() {
 private fun InstructionStepItem(
     number: String,
     title: String,
-    description: String
+    description: String? = null,
+    annotatedDescription: AnnotatedString? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -655,11 +669,18 @@ private fun InstructionStepItem(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
             )
-            Text(
-                text = description,
-                color = TvTextMuted,
-                fontSize = 11.sp
-            )
+            if (annotatedDescription != null) {
+                Text(
+                    text = annotatedDescription,
+                    fontSize = 11.sp
+                )
+            } else if (description != null) {
+                Text(
+                    text = description,
+                    color = TvTextMuted,
+                    fontSize = 11.sp
+                )
+            }
         }
     }
 }
@@ -722,15 +743,6 @@ private fun QrCodePlaceholderCard() {
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = "Scaneie o QR Code com o celular para ativar rapidamente no painel.",
-                color = TvTextMuted,
-                fontSize = 11.sp,
-                textAlign = TextAlign.Center
-            )
         }
     }
 }
