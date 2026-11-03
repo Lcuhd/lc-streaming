@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 data class ActivationUiState(
     val credentials: DeviceCredentials? = null,
     val listSummaries: List<DeviceListSummary> = emptyList(),
+    val selectedListId: String? = null,
     val isLoadingLocal: Boolean = false,
     val isCheckingOnline: Boolean = false,
     val isOnlineConfirmed: Boolean = false,
@@ -76,6 +77,13 @@ class ActivationViewModel(
         }
     }
 
+    fun selectList(listId: String) {
+        val listExists = _uiState.value.listSummaries.any { it.id == listId }
+        if (listExists) {
+            _uiState.value = _uiState.value.copy(selectedListId = listId)
+        }
+    }
+
     private suspend fun checkStatusOnlineInternal() {
         if (_uiState.value.isCheckingOnline) return // Proteção contra requisições concorrentes ou duplicadas
         if (_uiState.value.credentials == null) return
@@ -88,12 +96,18 @@ class ActivationViewModel(
 
         val checkResult = repository.checkDeviceStatusAndListsOnline()
         val reloadedCreds = repository.getDeviceCredentials()
+        val updatedSummaries = repository.getListSummaries()
 
         when (checkResult) {
             is DeviceCheckResult.Success -> {
+                // Se a lista selecionada anteriormente não existir mais nas novas listas, reseta seleção
+                val currentSelected = _uiState.value.selectedListId
+                val validSelected = if (updatedSummaries.any { it.id == currentSelected }) currentSelected else updatedSummaries.firstOrNull()?.id
+
                 _uiState.value = _uiState.value.copy(
                     credentials = reloadedCreds,
-                    listSummaries = checkResult.listSummaries,
+                    listSummaries = updatedSummaries,
+                    selectedListId = validSelected,
                     isCheckingOnline = false,
                     isOnlineConfirmed = true,
                     networkErrorMessage = null,
@@ -104,6 +118,7 @@ class ActivationViewModel(
                 _uiState.value = _uiState.value.copy(
                     credentials = reloadedCreds,
                     listSummaries = emptyList(), // Descarta metadados de listas em caso de falha de conexão com o servidor
+                    selectedListId = null,
                     isCheckingOnline = false,
                     isOnlineConfirmed = false,
                     networkErrorMessage = checkResult.displayMessage,

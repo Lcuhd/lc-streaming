@@ -82,7 +82,7 @@ class ActivationViewModelTest {
                     .setResponseCode(200)
                     .setHeader("Content-Type", "application/json")
                     .setBody("""{"status": "pending"}""")
-        )
+            )
 
             val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
             viewModel.initialize()
@@ -176,6 +176,85 @@ class ActivationViewModelTest {
             val stateAfterRefresh = viewModel.uiState.value
             assertEquals(ActivationStatus.ACTIVE, stateAfterRefresh.credentials?.status)
             assertTrue(stateAfterRefresh.isOnlineConfirmed)
+        }
+    }
+
+    @Test
+    fun testActiveDeviceWithZeroListsState() {
+        runBlocking {
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": []}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            val state = viewModel.uiState.value
+            assertEquals(ActivationStatus.ACTIVE, state.credentials?.status)
+            assertTrue(state.isOnlineConfirmed)
+            assertTrue(state.listSummaries.isEmpty())
+            assertNull(state.listErrorMessage)
+            assertNull(state.selectedListId)
+        }
+    }
+
+    @Test
+    fun testActiveDeviceWithListLoadingErrorState() {
+        runBlocking {
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(503)
+                    .setBody("""{"error": "unavailable"}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            val state = viewModel.uiState.value
+            assertEquals(ActivationStatus.ACTIVE, state.credentials?.status)
+            assertTrue(state.isOnlineConfirmed) // Permanece confirmado online como ACTIVE
+            assertTrue(state.listSummaries.isEmpty())
+            assertNotNull(state.listErrorMessage) // Registra mensagem de falha nas listas
+            assertEquals("Serviço temporariamente indisponível", state.listErrorMessage)
+        }
+    }
+
+    @Test
+    fun testSelectListUpdatesSelectedListId() {
+        runBlocking {
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1"}, {"id": "102", "title": "Lista 2"}]}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            val stateBefore = viewModel.uiState.value
+            assertEquals("101", stateBefore.selectedListId)
+
+            viewModel.selectList("102")
+
+            val stateAfter = viewModel.uiState.value
+            assertEquals("102", stateAfter.selectedListId)
         }
     }
 }
