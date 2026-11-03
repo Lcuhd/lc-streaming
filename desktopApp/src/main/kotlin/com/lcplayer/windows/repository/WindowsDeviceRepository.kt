@@ -50,7 +50,9 @@ sealed class DeviceCheckResult {
  *      exclusivamente em memória dentro da camada do repositório para listas com status ACTIVE.
  *    - Listas com status bloqueado ou vencido NÃO mantêm credenciais armazenadas na memória.
  *    - Expõe para a UI e ViewModel estritamente metadados seguros através de DeviceListSummary e DeviceCheckResult.
- * 3. RESILIÊNCIA E PRESERVAÇÃO DE ESTADO:
+ * 3. PREFERÊNCIA DA LISTA PRINCIPAL:
+ *    - Persiste somente o ID estável (String) da lista principal no disco. NUNCA armazena credenciais Xtream na preferência.
+ * 4. RESILIÊNCIA E PRESERVAÇÃO DE ESTADO:
  *    - Uma falha em /device-lists não invalida nem reverte uma confirmação de ativação bem-sucedida em /device-status.
  *    - Em erros de rede ou perda de autorização, descarta as listas anteriormente carregadas da memória.
  *    - Preserva intactos no disco o Device ID e a KEY em todos os cenários de falha.
@@ -71,6 +73,20 @@ class WindowsDeviceRepository(
      */
     suspend fun getDeviceCredentials(): DeviceCredentials = withContext(ioDispatcher) {
         identityStorage.getOrInitializeCredentials()
+    }
+
+    /**
+     * Retorna o ID estável da lista principal preferida salva localmente.
+     */
+    fun getPrimaryListId(): String? {
+        return identityStorage.getPrimaryListId()
+    }
+
+    /**
+     * Salva ou limpa o ID da lista principal preferida.
+     */
+    fun savePrimaryListId(primaryListId: String?) {
+        identityStorage.savePrimaryListId(primaryListId)
     }
 
     /**

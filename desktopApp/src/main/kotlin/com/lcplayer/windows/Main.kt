@@ -17,6 +17,7 @@ import com.lcplayer.windows.ui.ActivationScreen
 import com.lcplayer.windows.ui.ActivationUiState
 import com.lcplayer.windows.ui.ActivationViewModel
 import com.lcplayer.windows.ui.DeviceListsScreen
+import com.lcplayer.windows.ui.HomeScreen
 import com.lcplayer.windows.ui.theme.LCPlayerTheme
 
 fun main() = application {
@@ -41,7 +42,9 @@ fun main() = application {
                 uiState = uiState,
                 onCheckStatusOnline = { viewModel.checkStatusOnline() },
                 onRetryLoad = { viewModel.initialize() },
-                onSelectList = { listId -> viewModel.selectList(listId) }
+                onSelectListAndOpenHome = { listId -> viewModel.selectListAndOpenHome(listId) },
+                onTogglePrimaryList = { listId -> viewModel.togglePrimaryList(listId) },
+                onReturnToListsFromHome = { viewModel.returnToListsFromHome() }
             )
         }
     }
@@ -52,18 +55,29 @@ private fun MainAppContent(
     uiState: ActivationUiState,
     onCheckStatusOnline: () -> Unit,
     onRetryLoad: () -> Unit,
-    onSelectList: (String) -> Unit
+    onSelectListAndOpenHome: (String) -> Unit,
+    onTogglePrimaryList: (String) -> Unit,
+    onReturnToListsFromHome: () -> Unit
 ) {
-    // Permite entrada na tela Minhas Listas quando o dispositivo for ativado online (ACTIVE)
+    // Permite entrada na navegação quando o dispositivo for ativado online (ACTIVE)
     val isDeviceActiveOnline = uiState.isOnlineConfirmed &&
             uiState.credentials?.status == ActivationStatus.ACTIVE
 
     if (isDeviceActiveOnline) {
-        DeviceListsScreen(
-            uiState = uiState,
-            onSelectList = onSelectList,
-            onRefreshLists = onCheckStatusOnline
-        )
+        if (uiState.isHomeActive) {
+            HomeScreen(
+                uiState = uiState,
+                onReturnToLists = onReturnToListsFromHome,
+                onRefreshLists = onCheckStatusOnline
+            )
+        } else {
+            DeviceListsScreen(
+                uiState = uiState,
+                onSelectList = onSelectListAndOpenHome,
+                onTogglePrimaryList = onTogglePrimaryList,
+                onRefreshLists = onCheckStatusOnline
+            )
+        }
     } else {
         ActivationScreen(
             uiState = uiState,

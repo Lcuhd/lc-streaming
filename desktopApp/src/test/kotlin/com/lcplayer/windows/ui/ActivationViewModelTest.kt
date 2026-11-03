@@ -91,6 +91,7 @@ class ActivationViewModelTest {
             assertNotNull(state.credentials)
             assertEquals(ActivationStatus.WAITING_ACTIVATION, state.credentials?.status)
             assertTrue(state.isOnlineConfirmed)
+            assertFalse(state.isHomeActive)
         }
     }
 
@@ -111,6 +112,7 @@ class ActivationViewModelTest {
             assertNotNull(state.credentials)
             assertEquals(ActivationStatus.BLOCKED, state.credentials?.status)
             assertTrue(state.isOnlineConfirmed)
+            assertFalse(state.isHomeActive)
         }
     }
 
@@ -131,6 +133,7 @@ class ActivationViewModelTest {
             assertNotNull(state.credentials)
             assertEquals(ActivationStatus.EXPIRED, state.credentials?.status)
             assertTrue(state.isOnlineConfirmed)
+            assertFalse(state.isHomeActive)
         }
     }
 
@@ -147,6 +150,7 @@ class ActivationViewModelTest {
             assertFalse(state.isOnlineConfirmed)
             assertNotNull(state.networkErrorMessage)
             assertEquals("Erro de conexão", state.networkErrorMessage)
+            assertFalse(state.isHomeActive)
         }
     }
 
@@ -202,6 +206,7 @@ class ActivationViewModelTest {
             assertTrue(state.listSummaries.isEmpty())
             assertNull(state.listErrorMessage)
             assertNull(state.selectedListId)
+            assertFalse(state.isHomeActive) // Exibe tela Minhas Listas com estado vazio
         }
     }
 
@@ -224,15 +229,39 @@ class ActivationViewModelTest {
 
             val state = viewModel.uiState.value
             assertEquals(ActivationStatus.ACTIVE, state.credentials?.status)
-            assertTrue(state.isOnlineConfirmed) // Permanece confirmado online como ACTIVE
+            assertTrue(state.isOnlineConfirmed)
             assertTrue(state.listSummaries.isEmpty())
-            assertNotNull(state.listErrorMessage) // Registra mensagem de falha nas listas
+            assertNotNull(state.listErrorMessage)
             assertEquals("Serviço temporariamente indisponível", state.listErrorMessage)
+            assertFalse(state.isHomeActive) // Exibe tela Minhas Listas com erro
         }
     }
 
     @Test
-    fun testSelectListUpdatesSelectedListId() {
+    fun testSingleActiveListAutoEntersHome() {
+        runBlocking {
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista Única"}]}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            val state = viewModel.uiState.value
+            assertEquals("101", state.selectedListId)
+            assertTrue(state.isHomeActive, "Com exatamente 1 lista ativa, deve entrar automaticamente na Home")
+        }
+    }
+
+    @Test
+    fun testMultipleActiveListsWithoutPrimaryOpensListsScreen() {
         runBlocking {
             mockWebServer.enqueue(
                 MockResponse()
@@ -248,13 +277,145 @@ class ActivationViewModelTest {
             val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
             viewModel.initialize()
 
-            val stateBefore = viewModel.uiState.value
-            assertEquals("101", stateBefore.selectedListId)
+            val state = viewModel.uiState.value
+            assertEquals(2, state.listSummaries.size)
+            assertNull(state.primaryListId)
+            assertFalse(state.isHomeActive, "Com 2+ listas e sem principal salva, deve abrir Minhas Listas")
+        }
+    }
 
-            viewModel.selectList("102")
+    @Test
+    fun testMultipleActiveListsWithValidPrimaryAutoEntersHome() {
+        runBlocking {
+            repository.savePrimaryListId("102")
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1"}, {"id": "102", "title": "Lista 2"}]}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            val state = viewModel.uiState.value
+            assertEquals("102", state.selectedListId)
+            assertEquals("102", state.primaryListId)
+            assertTrue(state.isHomeActive, "Com preferência principal válida, deve abrir automaticamente a Home")
+        }
+    }
+
+    @Test
+    fun testPrimaryListInvalidatedWhenRemovedOnServer() {
+        runBlocking {
+            repository.savePrimaryListId("999") // ID inexistente no servidor
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1"}, {"id": "102", "title": "Lista 2"}]}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            val state = viewModel.uiState.value
+            assertNull(state.primaryListId, "Preferência inválida deve ser anulada")
+            assertFalse(state.isHomeActive, "Preferência removida deve solicitar escolha em Minhas Listas")
+            assertNull(repository.getPrimaryListId())
+        }
+    }
+
+    @Test
+    fun testSelectListAndOpenHomeNavigatesToHome() {
+        runBlocking {
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1"}, {"id": "102", "title": "Lista 2"}]}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            assertFalse(viewModel.uiState.value.isHomeActive)
+
+            viewModel.selectListAndOpenHome("102")
 
             val stateAfter = viewModel.uiState.value
             assertEquals("102", stateAfter.selectedListId)
+            assertTrue(stateAfter.isHomeActive)
+        }
+    }
+
+    @Test
+    fun testReturnToListsFromHomePreservesPrimaryList() {
+        runBlocking {
+            repository.savePrimaryListId("102")
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1"}, {"id": "102", "title": "Lista 2"}]}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            assertTrue(viewModel.uiState.value.isHomeActive)
+
+            viewModel.returnToListsFromHome()
+
+            val stateAfter = viewModel.uiState.value
+            assertFalse(stateAfter.isHomeActive)
+            assertEquals("102", stateAfter.primaryListId) // Mantém preferência salva intacta
+        }
+    }
+
+    @Test
+    fun testTogglePrimaryListSavesAndClearsPreference() {
+        runBlocking {
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1"}, {"id": "102", "title": "Lista 2"}]}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            viewModel.togglePrimaryList("101")
+            assertEquals("101", viewModel.uiState.value.primaryListId)
+            assertEquals("101", repository.getPrimaryListId())
+
+            viewModel.togglePrimaryList("101")
+            assertNull(viewModel.uiState.value.primaryListId)
+            assertNull(repository.getPrimaryListId())
         }
     }
 }

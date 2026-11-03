@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WifiOff
@@ -36,6 +38,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -97,6 +100,7 @@ private fun copyToClipboard(text: String) {
 fun DeviceListsScreen(
     uiState: ActivationUiState,
     onSelectList: (String) -> Unit,
+    onTogglePrimaryList: (String) -> Unit,
     onRefreshLists: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -253,7 +257,9 @@ fun DeviceListsScreen(
                             DeviceListCard(
                                 listSummary = listSummary,
                                 isSelected = uiState.selectedListId == listSummary.id,
-                                onSelect = { onSelectList(listSummary.id) }
+                                isPrimary = uiState.primaryListId == listSummary.id,
+                                onSelect = { onSelectList(listSummary.id) },
+                                onTogglePrimary = { onTogglePrimaryList(listSummary.id) }
                             )
                         }
                     }
@@ -366,7 +372,9 @@ private fun HeaderBrandBar(onShowDeviceCredentials: () -> Unit) {
 private fun DeviceListCard(
     listSummary: DeviceListSummary,
     isSelected: Boolean,
-    onSelect: () -> Unit
+    isPrimary: Boolean,
+    onSelect: () -> Unit,
+    onTogglePrimary: () -> Unit
 ) {
     val borderColor = if (isSelected) TvFocusBorder else TvSurfaceVariant
     val cardBg = if (isSelected) TvSurface else TvCardBackground
@@ -419,7 +427,32 @@ private fun DeviceListCard(
                             fontWeight = FontWeight.Bold
                         )
 
-                        if (isSelected) {
+                        if (isPrimary) {
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFF37474F))
+                                    .border(1.dp, Color(0xFFFFD54F), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = "Lista Principal",
+                                        tint = Color(0xFFFFD54F),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Principal",
+                                        color = Color(0xFFFFD54F),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        } else if (isSelected) {
                             Spacer(modifier = Modifier.width(10.dp))
                             Box(
                                 modifier = Modifier
@@ -468,12 +501,26 @@ private fun DeviceListCard(
                 }
             }
 
-            Icon(
-                imageVector = Icons.Default.ChevronRight,
-                contentDescription = "Selecionar ${listSummary.title}",
-                tint = if (isSelected) TvSecondaryBlue else TvTextMuted,
-                modifier = Modifier.size(24.dp)
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Botão de Estrela para marcar/desmarcar Lista Principal
+                IconButton(onClick = onTogglePrimary) {
+                    Icon(
+                        imageVector = if (isPrimary) Icons.Default.Star else Icons.Default.StarBorder,
+                        contentDescription = if (isPrimary) "Remover das principais" else "Definir como principal",
+                        tint = if (isPrimary) Color(0xFFFFD54F) else TvTextMuted,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = "Selecionar ${listSummary.title}",
+                    tint = if (isSelected) TvSecondaryBlue else TvTextMuted,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
         }
     }
 }
@@ -584,7 +631,7 @@ private fun ListErrorCard(
 }
 
 @Composable
-private fun DeviceCredentialsModalDialog(
+internal fun DeviceCredentialsModalDialog(
     credentials: DeviceCredentials,
     isOnlineConfirmed: Boolean,
     onDismiss: () -> Unit

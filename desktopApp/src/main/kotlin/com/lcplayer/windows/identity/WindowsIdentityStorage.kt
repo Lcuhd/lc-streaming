@@ -18,28 +18,20 @@ class IdentityCorruptedException(message: String, cause: Throwable? = null) : Ex
 class IdentityStorageException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
- * Gerenciador de persistência e validação da identidade do dispositivo no Windows.
+ * Gerenciador de persistência e validação da identidade do dispositivo e preferências no Windows.
  *
  * Diretrizes e mecanismos de segurança:
  * 1. PERSISTÊNCIA NATIVA WINDOWS:
  *    - Armazena em %APPDATA%\LCPlayer\identity.json por padrão.
  * 2. PARSING RIGOROSO E TIPAGEM ESTRITA COM ORG.JSON:
  *    - Validação estrita dos tipos exatos de cada campo ("device_id": String, "activation_key": String, "status": String, "created_at": Long/Int).
- *    - Aceita exclusivamente Long e Int (convertendo Int para Long).
- *    - Rejeita explicitamente Double, Float, BigDecimal, decimais (mesmo terminados em .0), strings numéricas ou ausência de campos obrigatórios.
- *    - Lança IdentityCorruptedException sem fallbacks silenciosos ou atribuição automática de valores padrão.
+ *    - Suporta o campo opcional "primary_list_id": String? armazenando estritamente o ID estável da lista (sem credenciais Xtream).
  * 3. CONTROLE DE CONCORRÊNCIA MULTI-PROCESSO E MULTI-THREAD:
- *    - Sincronização intra-processo (JVM Lock) combinada com FileChannel.lock() no arquivo "identity.json.lock"
- *      para garantir que inicializações concorrentes entre threads ou processos recuperem a mesma identidade sem duplicidade.
+ *    - Sincronização intra-processo (JVM Lock) combinada com FileChannel.lock() no arquivo "identity.json.lock".
  * 4. GRAVAÇÃO ATÔMICA E PRESERVAÇÃO DE DADOS:
  *    - Escreve em arquivo temporário .tmp e aplica substituição atômica (StandardCopyOption.ATOMIC_MOVE).
- *    - Qualquer falha preserva os dados pré-existentes intactos.
  * 5. PROTEÇÃO DE ACESSO AO ARQUIVO (ACL / PERMISSÕES):
  *    - Configura ACLs de acesso exclusivo no Windows NTFS (AclFileAttributeView) ou POSIX (0600) quando suportado.
- *    - Trata falhas de configuração de permissões lançando IdentityStorageException.
- *    - Limitação objetiva: A proteção via ACL no Windows NTFS restringe o acesso ao arquivo ao proprietário do processo.
- *      Limitação: Usuários com privilégios de Administrador no Windows ou ferramentas executadas com elevação
- *      de privilégios podem sobrescrever as ACLs do arquivo no sistema de arquivos.
  * 6. PRIVACIDADE E SEGURANÇA:
  *    - Não imprime Device ID, KEY ou conteúdo do arquivo em mensagens de exceção ou logs.
  */
@@ -71,34 +63,12 @@ class WindowsIdentityStorage(
 
     /**
      * Obtém as credenciais salvas ou gera uma nova identidade se for a primeiríssima execução.
-     * Utiliza trava de arquivo (FileLock) e sincronização para proteção contra concorrência entre threads e processos.
-     *
-     * @throws IdentityCorruptedException se o arquivo de identidade existir mas estiver corrompido ou inválido.
-     * @throws IdentityStorageException se ocorrer falha de E/S na leitura/gravação.
      */
     fun getOrInitializeCredentials(): DeviceCredentials {
         ensureStorageDirectoryExists()
 
         return executeWithFileLock {
-            if (identityFile.exists()) {
-                loadExistingCredentialsInternal()
-            } else {
-                // Primeira execução em ambiente limpo: gera nova identidade com SecureRandom
-                val newDeviceId = WindowsDeviceIdentifierGenerator.generateDeviceId()
-                val newKey = WindowsDeviceIdentifierGenerator.generateKey()
-                val now = System.currentTimeMillis()
-
-                val credentials = DeviceCredentials(
-                    deviceId = newDeviceId,
-                    key = newKey,
-                    status = ActivationStatus.WAITING_ACTIVATION,
-                    createdAt = now,
-                    lastCheckedAt = now
-                )
-
-                saveCredentialsAtomicInternal(credentials)
-                credentials
-            }
+            getOrInitializeCredentialsInternal()
         }
     }
 
@@ -109,13 +79,57 @@ class WindowsIdentityStorage(
         ensureStorageDirectoryExists()
 
         return executeWithFileLock {
-            val current = loadExistingCredentialsInternal()
+            val current = getOrInitializeCredentialsInternal()
             val updated = current.copy(
                 status = status,
                 lastCheckedAt = lastCheckedAt
             )
             saveCredentialsAtomicInternal(updated)
             updated
+        }
+    }
+
+    /**
+     * Salva ou remove o ID estável da lista principal preferida.
+     * Salva estritamente o identificador numérico/string da lista, NUNCA armazenando credenciais Xtream.
+     */
+    fun savePrimaryListId(primaryListId: String?): DeviceCredentials {
+        ensureStorageDirectoryExists()
+
+        return executeWithFileLock {
+            val current = getOrInitializeCredentialsInternal()
+            val updated = current.copy(primaryListId = primaryListId)
+            saveCredentialsAtomicInternal(updated)
+            updated
+        }
+    }
+
+    /**
+     * Retorna o ID estável da lista principal configurada como preferência, se houver.
+     */
+    fun getPrimaryListId(): String? {
+        return getOrInitializeCredentials().primaryListId
+    }
+
+    private fun getOrInitializeCredentialsInternal(): DeviceCredentials {
+        return if (identityFile.exists()) {
+            loadExistingCredentialsInternal()
+        } else {
+            val newDeviceId = WindowsDeviceIdentifierGenerator.generateDeviceId()
+            val newKey = WindowsDeviceIdentifierGenerator.generateKey()
+            val now = System.currentTimeMillis()
+
+            val credentials = DeviceCredentials(
+                deviceId = newDeviceId,
+                key = newKey,
+                status = ActivationStatus.WAITING_ACTIVATION,
+                createdAt = now,
+                lastCheckedAt = now,
+                primaryListId = null
+            )
+
+            saveCredentialsAtomicInternal(credentials)
+            credentials
         }
     }
 
@@ -169,6 +183,7 @@ class WindowsIdentityStorage(
         val statusStr = extractStrictString(jsonObject, "status")
         val createdAt = extractStrictLong(jsonObject, "created_at")
         val lastCheckedAt = extractOptionalStrictLong(jsonObject, "last_checked_at")
+        val primaryListId = extractOptionalStrictString(jsonObject, "primary_list_id")
 
         if (!WindowsDeviceIdentifierGenerator.isValidDeviceId(deviceId)) {
             throw IdentityCorruptedException("Formato do identificador de dispositivo inválido")
@@ -186,7 +201,8 @@ class WindowsIdentityStorage(
             key = key,
             status = status,
             createdAt = createdAt,
-            lastCheckedAt = lastCheckedAt
+            lastCheckedAt = lastCheckedAt,
+            primaryListId = primaryListId
         )
     }
 
@@ -199,6 +215,17 @@ class WindowsIdentityStorage(
             throw IdentityCorruptedException("Tipo do campo '$fieldName' inválido (esperado String, recebido ${raw.javaClass.simpleName})")
         }
         return raw
+    }
+
+    private fun extractOptionalStrictString(jsonObject: JSONObject, fieldName: String): String? {
+        if (!jsonObject.has(fieldName) || jsonObject.isNull(fieldName)) {
+            return null
+        }
+        val raw = jsonObject.get(fieldName)
+        if (raw !is String) {
+            throw IdentityCorruptedException("Tipo do campo '$fieldName' inválido (esperado String, recebido ${raw.javaClass.simpleName})")
+        }
+        return raw.ifBlank { null }
     }
 
     private fun extractStrictLong(jsonObject: JSONObject, fieldName: String): Long {
@@ -232,6 +259,7 @@ class WindowsIdentityStorage(
             put("status", credentials.status.name)
             put("created_at", credentials.createdAt)
             put("last_checked_at", credentials.lastCheckedAt ?: JSONObject.NULL)
+            put("primary_list_id", credentials.primaryListId ?: JSONObject.NULL)
         }
 
         val jsonString = jsonObject.toString(2)
