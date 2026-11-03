@@ -3,7 +3,8 @@ package com.lcplayer.windows.ui
 import com.lcplayer.windows.identity.IdentityCorruptedException
 import com.lcplayer.windows.identity.IdentityStorageException
 import com.lcplayer.windows.model.DeviceCredentials
-import com.lcplayer.windows.network.WindowsLcAdminResponse
+import com.lcplayer.windows.model.DeviceListSummary
+import com.lcplayer.windows.repository.DeviceCheckResult
 import com.lcplayer.windows.repository.WindowsDeviceRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -16,11 +17,13 @@ import kotlinx.coroutines.launch
 
 data class ActivationUiState(
     val credentials: DeviceCredentials? = null,
+    val listSummaries: List<DeviceListSummary> = emptyList(),
     val isLoadingLocal: Boolean = false,
     val isCheckingOnline: Boolean = false,
     val isOnlineConfirmed: Boolean = false,
     val storageErrorMessage: String? = null,
-    val networkErrorMessage: String? = null
+    val networkErrorMessage: String? = null,
+    val listErrorMessage: String? = null
 )
 
 class ActivationViewModel(
@@ -46,7 +49,7 @@ class ActivationViewModel(
                     storageErrorMessage = null,
                     isOnlineConfirmed = false
                 )
-                // Inicia verificação online em segundo plano após carregar a identidade
+                // Inicia operação coordenada online
                 checkStatusOnlineInternal()
             } catch (e: IdentityCorruptedException) {
                 _uiState.value = _uiState.value.copy(
@@ -79,33 +82,38 @@ class ActivationViewModel(
 
         _uiState.value = _uiState.value.copy(
             isCheckingOnline = true,
-            networkErrorMessage = null
+            networkErrorMessage = null,
+            listErrorMessage = null
         )
 
-        val response = repository.checkDeviceStatusOnline()
+        val checkResult = repository.checkDeviceStatusAndListsOnline()
         val reloadedCreds = repository.getDeviceCredentials()
 
-        when (response) {
-            is WindowsLcAdminResponse.Success -> {
+        when (checkResult) {
+            is DeviceCheckResult.Success -> {
                 _uiState.value = _uiState.value.copy(
                     credentials = reloadedCreds,
+                    listSummaries = checkResult.listSummaries,
                     isCheckingOnline = false,
                     isOnlineConfirmed = true,
-                    networkErrorMessage = null
+                    networkErrorMessage = null,
+                    listErrorMessage = checkResult.listErrorMessage
                 )
             }
-            is WindowsLcAdminResponse.Error -> {
+            is DeviceCheckResult.Error -> {
                 _uiState.value = _uiState.value.copy(
-                    credentials = reloadedCreds, // Preserva credenciais e status salvo anteriormente
+                    credentials = reloadedCreds,
+                    listSummaries = emptyList(), // Descarta metadados de listas em caso de falha de conexão com o servidor
                     isCheckingOnline = false,
                     isOnlineConfirmed = false,
-                    networkErrorMessage = response.displayMessage
+                    networkErrorMessage = checkResult.displayMessage,
+                    listErrorMessage = null
                 )
             }
         }
     }
 
     fun clearNetworkError() {
-        _uiState.value = _uiState.value.copy(networkErrorMessage = null)
+        _uiState.value = _uiState.value.copy(networkErrorMessage = null, listErrorMessage = null)
     }
 }
