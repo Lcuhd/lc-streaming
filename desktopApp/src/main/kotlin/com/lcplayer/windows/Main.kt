@@ -49,7 +49,10 @@ fun main() = application {
                 onReturnToListsFromHome = { viewModel.returnToListsFromHome() },
                 onOpenNavSection = { section -> viewModel.openNavSection(section) },
                 onSelectLiveCategory = { categoryId -> viewModel.selectLiveCategory(categoryId) },
-                onRefreshLiveCategories = { viewModel.loadLiveCategoriesForSelectedList(forceRefresh = true) }
+                onRefreshLiveCategories = { viewModel.loadLiveCategoriesForSelectedList(forceRefresh = true) },
+                onSelectStreamChannel = { streamId -> viewModel.selectStreamChannel(streamId) },
+                onUpdateChannelSearchQuery = { query -> viewModel.updateChannelSearchQuery(query) },
+                onRefreshCategoryStreams = { catId, catName -> viewModel.loadLiveStreamsForCategory(catId, catName, forceRefresh = true) }
             )
         }
     }
@@ -65,7 +68,10 @@ private fun MainAppContent(
     onReturnToListsFromHome: () -> Unit,
     onOpenNavSection: (AppNavSection) -> Unit,
     onSelectLiveCategory: (String) -> Unit,
-    onRefreshLiveCategories: () -> Unit
+    onRefreshLiveCategories: () -> Unit,
+    onSelectStreamChannel: (String) -> Unit,
+    onUpdateChannelSearchQuery: (String) -> Unit,
+    onRefreshCategoryStreams: (String, String) -> Unit
 ) {
     // Permite entrada na navegação quando o dispositivo for ativado online (ACTIVE)
     val isDeviceActiveOnline = uiState.isOnlineConfirmed &&
@@ -80,6 +86,9 @@ private fun MainAppContent(
                         onOpenNavSection = onOpenNavSection,
                         onSelectCategory = onSelectLiveCategory,
                         onRefreshCategories = onRefreshLiveCategories,
+                        onSelectStreamChannel = onSelectStreamChannel,
+                        onUpdateChannelSearchQuery = onUpdateChannelSearchQuery,
+                        onRefreshCategoryStreams = onRefreshCategoryStreams,
                         onReturnToLists = onReturnToListsFromHome
                     )
                 }
