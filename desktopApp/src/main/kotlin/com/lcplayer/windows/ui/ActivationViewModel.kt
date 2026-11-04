@@ -481,9 +481,30 @@ class ActivationViewModel(
 
     /**
      * Atualiza a busca por nome de canal.
+     * Ao limpar a busca (de um termo ativo para vazio), garante que a seleção no painel corresponda aos canais da categoria ativa.
      */
     fun updateChannelSearchQuery(query: String) {
-        _uiState.value = _uiState.value.copy(channelSearchQuery = query)
+        val previousQueryWasActive = _uiState.value.channelSearchQuery.trim().isNotEmpty()
+        val newQueryIsBlank = query.trim().isEmpty()
+
+        val nextSelectedStreamId = if (previousQueryWasActive && newQueryIsBlank) {
+            val currentCatId = _uiState.value.selectedLiveCategoryId
+            val currentCatChannels = currentCatId?.let { _uiState.value.liveStreamsMap[it] } ?: emptyList()
+            val currentStreamBelongsToCurrentCat = currentCatChannels.any { it.streamId == _uiState.value.selectedStreamId }
+
+            if (currentStreamBelongsToCurrentCat) {
+                _uiState.value.selectedStreamId
+            } else {
+                currentCatChannels.firstOrNull()?.streamId
+            }
+        } else {
+            _uiState.value.selectedStreamId
+        }
+
+        _uiState.value = _uiState.value.copy(
+            channelSearchQuery = query,
+            selectedStreamId = nextSelectedStreamId
+        )
     }
 
     /**

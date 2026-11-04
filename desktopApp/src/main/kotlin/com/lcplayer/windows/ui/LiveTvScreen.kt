@@ -77,10 +77,6 @@ import com.lcplayer.windows.ui.theme.TvTextMuted
 import com.lcplayer.windows.ui.theme.TvTextPrimary
 import com.lcplayer.windows.ui.theme.TvTextSecondary
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @Composable
 fun LiveTvScreen(
@@ -91,6 +87,7 @@ fun LiveTvScreen(
     onSelectStreamChannel: (String) -> Unit,
     onUpdateChannelSearchQuery: (String) -> Unit,
     onRefreshCategoryStreams: (String, String) -> Unit,
+    onLoadAllLiveStreams: (Boolean) -> Unit,
     onReturnToLists: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -106,11 +103,23 @@ fun LiveTvScreen(
     val isCategoryLoading = currentCatId != null && uiState.loadingStreamCategoryIds.contains(currentCatId)
     val hasCategoryError = currentCatId != null && uiState.liveStreamsErrorMap.containsKey(currentCatId)
 
-    // Dispara o carregamento automático de canais sob demanda para a categoria selecionada sempre que o cache estiver vazio,
-    // não estiver carregando e não possuir um erro ativo (funciona inclusive quando a categoria permanece igual pós-forceRefresh).
+    // Carregamento automático de canais por categoria selecionada (quando não está pesquisando)
     LaunchedEffect(currentCatId, hasChannelsInMap, isCategoryLoading, hasCategoryError) {
         if (currentCatId != null && !hasChannelsInMap && !isCategoryLoading && !hasCategoryError) {
             onSelectCategory(currentCatId)
+        }
+    }
+
+    val trimmedSearchQuery = uiState.channelSearchQuery.trim()
+    val isGlobalSearchActive = trimmedSearchQuery.length >= 2
+
+    // Debounce de 400ms para disparar a busca global de canais ao digitar 2 ou mais caracteres no campo de pesquisa
+    LaunchedEffect(uiState.channelSearchQuery) {
+        if (trimmedSearchQuery.length >= 2) {
+            delay(400) // Debounce de 400ms
+            if (!uiState.hasLoadedAllLiveStreams && !uiState.isLoadingAllLiveStreams) {
+                onLoadAllLiveStreams(false)
+            }
         }
     }
 
@@ -121,22 +130,40 @@ fun LiveTvScreen(
         }
     }
 
-    // Busca os canais pertencentes à categoria selecionada
-    val rawCategoryChannels = uiState.selectedLiveCategoryId?.let { catId ->
-        uiState.liveStreamsMap[catId]
-    } ?: emptyList()
-
-    // Aplica o filtro de busca instantânea por nome de canal
-    val filteredCategoryChannels = if (uiState.channelSearchQuery.isBlank()) {
-        rawCategoryChannels
+    // Resolve os canais a exibir: se a pesquisa global estiver ativa (2+ caracteres), busca em todos os canais do catálogo global;
+    // caso contrário (0 ou 1 caractere), exibe estritamente os canais da categoria ativamente selecionada.
+    val rawDisplayChannels = if (isGlobalSearchActive) {
+        if (uiState.hasLoadedAllLiveStreams) {
+            uiState.allLiveStreams
+        } else {
+            uiState.liveStreamsMap.values.flatten().distinctBy { it.streamId }
+        }
     } else {
-        rawCategoryChannels.filter { channel ->
+        uiState.selectedLiveCategoryId?.let { catId ->
+            uiState.liveStreamsMap[catId]
+        } ?: emptyList()
+    }
+
+    // Aplica o filtro por nome de canal
+    val filteredDisplayChannels = if (uiState.channelSearchQuery.isBlank()) {
+        rawDisplayChannels
+    } else {
+        rawDisplayChannels.filter { channel ->
             channel.name.contains(uiState.channelSearchQuery, ignoreCase = true)
         }
     }
 
-    // Identifica o objeto do canal selecionado no momento
-    val currentSelectedChannelObj = rawCategoryChannels.firstOrNull { it.streamId == uiState.selectedStreamId }
+    // Resolve o objeto do canal selecionado em qualquer categoria (busca local ou global)
+    val currentSelectedChannelObj = uiState.selectedStreamId?.let { streamId ->
+        rawDisplayChannels.firstOrNull { it.streamId == streamId }
+            ?: uiState.allLiveStreams.firstOrNull { it.streamId == streamId }
+            ?: uiState.liveStreamsMap.values.flatten().firstOrNull { it.streamId == streamId }
+    }
+
+    // Resolve a categoria original do canal selecionado. NUNCA substitui pela categoria selecionada se for diferente!
+    val channelCategoryObj = currentSelectedChannelObj?.categoryId?.let { catId ->
+        uiState.liveCategories.firstOrNull { it.id == catId }
+    }
 
     Box(
         modifier = modifier
@@ -241,6 +268,12 @@ fun LiveTvScreen(
                     }
                 }
 
+                // FAIXA HORIZONTAL DE BUSCA GLOBAL (Acima dos 3 painéis)
+                GlobalSearchHeaderBar(
+                    searchQuery = uiState.channelSearchQuery,
+                    onUpdateSearchQuery = onUpdateChannelSearchQuery
+                )
+
                 // ESTRUTURA RESPONSIVA DE 3 PAINÉIS / COLUNAS WIDESCREEN
                 BoxWithConstraints(
                     modifier = Modifier
@@ -250,7 +283,7 @@ fun LiveTvScreen(
                     val availableWidth = maxWidth
 
                     if (availableWidth >= 1080.dp) {
-                        // Modo Widescreen Completo (Larguras confortáveis fixas e flexíveis)
+                        // Modo Widescreen Completo
                         Row(
                             modifier = Modifier.fillMaxSize(),
                             horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -269,17 +302,23 @@ fun LiveTvScreen(
 
                             ChannelListPanel(
                                 selectedCategory = selectedCategoryObj,
-                                rawChannels = rawCategoryChannels,
-                                filteredChannels = filteredCategoryChannels,
-                                isLoading = isCategoryLoading,
-                                errorMessage = selectedCategoryObj?.let { uiState.liveStreamsErrorMap[it.id] },
+                                categoriesList = uiState.liveCategories,
+                                rawChannels = rawDisplayChannels,
+                                filteredChannels = filteredDisplayChannels,
+                                isLoading = if (isGlobalSearchActive) uiState.isLoadingAllLiveStreams else isCategoryLoading,
+                                errorMessage = if (isGlobalSearchActive) uiState.allLiveStreamsErrorMessage else selectedCategoryObj?.let { uiState.liveStreamsErrorMap[it.id] },
+                                isGlobalSearchActive = isGlobalSearchActive,
+                                hasLoadedAllLiveStreams = uiState.hasLoadedAllLiveStreams,
                                 selectedStreamId = uiState.selectedStreamId,
                                 searchQuery = uiState.channelSearchQuery,
                                 onSelectChannel = onSelectStreamChannel,
-                                onUpdateSearchQuery = onUpdateChannelSearchQuery,
-                                onRetryCategoryStreams = {
-                                    selectedCategoryObj?.let { cat ->
-                                        onRefreshCategoryStreams(cat.id, cat.name)
+                                onRetryStreams = {
+                                    if (isGlobalSearchActive) {
+                                        onLoadAllLiveStreams(true)
+                                    } else {
+                                        selectedCategoryObj?.let { cat ->
+                                            onRefreshCategoryStreams(cat.id, cat.name)
+                                        }
                                     }
                                 },
                                 modifier = Modifier
@@ -288,7 +327,7 @@ fun LiveTvScreen(
                             )
 
                             ChannelDetailsPanel(
-                                selectedCategory = selectedCategoryObj,
+                                selectedCategory = channelCategoryObj,
                                 selectedChannel = currentSelectedChannelObj,
                                 modifier = Modifier
                                     .weight(1f)
@@ -296,7 +335,7 @@ fun LiveTvScreen(
                             )
                         }
                     } else {
-                        // Modo Janela Compacta / Responsiva (Pesos proporcionais sem sobreposição)
+                        // Modo Janela Compacta / Responsiva
                         Row(
                             modifier = Modifier.fillMaxSize(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -315,17 +354,23 @@ fun LiveTvScreen(
 
                             ChannelListPanel(
                                 selectedCategory = selectedCategoryObj,
-                                rawChannels = rawCategoryChannels,
-                                filteredChannels = filteredCategoryChannels,
-                                isLoading = isCategoryLoading,
-                                errorMessage = selectedCategoryObj?.let { uiState.liveStreamsErrorMap[it.id] },
+                                categoriesList = uiState.liveCategories,
+                                rawChannels = rawDisplayChannels,
+                                filteredChannels = filteredDisplayChannels,
+                                isLoading = if (isGlobalSearchActive) uiState.isLoadingAllLiveStreams else isCategoryLoading,
+                                errorMessage = if (isGlobalSearchActive) uiState.allLiveStreamsErrorMessage else selectedCategoryObj?.let { uiState.liveStreamsErrorMap[it.id] },
+                                isGlobalSearchActive = isGlobalSearchActive,
+                                hasLoadedAllLiveStreams = uiState.hasLoadedAllLiveStreams,
                                 selectedStreamId = uiState.selectedStreamId,
                                 searchQuery = uiState.channelSearchQuery,
                                 onSelectChannel = onSelectStreamChannel,
-                                onUpdateSearchQuery = onUpdateChannelSearchQuery,
-                                onRetryCategoryStreams = {
-                                    selectedCategoryObj?.let { cat ->
-                                        onRefreshCategoryStreams(cat.id, cat.name)
+                                onRetryStreams = {
+                                    if (isGlobalSearchActive) {
+                                        onLoadAllLiveStreams(true)
+                                    } else {
+                                        selectedCategoryObj?.let { cat ->
+                                            onRefreshCategoryStreams(cat.id, cat.name)
+                                        }
                                     }
                                 },
                                 modifier = Modifier
@@ -334,7 +379,7 @@ fun LiveTvScreen(
                             )
 
                             ChannelDetailsPanel(
-                                selectedCategory = selectedCategoryObj,
+                                selectedCategory = channelCategoryObj,
                                 selectedChannel = currentSelectedChannelObj,
                                 modifier = Modifier
                                     .weight(0.36f)
@@ -355,6 +400,70 @@ fun LiveTvScreen(
             )
         }
     }
+}
+
+/**
+ * FAIXA HORIZONTAL DE BUSCA GLOBAL (Posicionada acima das 3 colunas)
+ */
+@Composable
+private fun GlobalSearchHeaderBar(
+    searchQuery: String,
+    onUpdateSearchQuery: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value = searchQuery,
+        onValueChange = onUpdateSearchQuery,
+        textStyle = TextStyle(
+            fontSize = 13.sp,
+            color = TvTextPrimary,
+            fontWeight = FontWeight.Medium
+        ),
+        placeholder = {
+            Text(
+                text = "Pesquisar em todos os canais...",
+                fontSize = 13.sp,
+                color = TvTextMuted,
+                fontWeight = FontWeight.Medium
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = "Buscar",
+                tint = TvSecondaryBlue,
+                modifier = Modifier.size(18.dp)
+            )
+        },
+        trailingIcon = {
+            if (searchQuery.isNotEmpty()) {
+                IconButton(
+                    onClick = { onUpdateSearchQuery("") },
+                    modifier = Modifier.size(24.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Clear,
+                        contentDescription = "Limpar busca",
+                        tint = TvTextMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        },
+        singleLine = true,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = TvFocusBorder,
+            unfocusedBorderColor = TvSurfaceVariant,
+            focusedContainerColor = TvCardBackground,
+            unfocusedContainerColor = TvCardBackground,
+            focusedTextColor = TvTextPrimary,
+            unfocusedTextColor = TvTextPrimary
+        ),
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 50.dp)
+    )
 }
 
 /**
@@ -545,20 +654,22 @@ private fun CategoryListPanel(
 }
 
 /**
- * PAINEL 2: Lista de Canais Reais + Campo de Busca Instantânea
+ * PAINEL 2: Lista de Canais (Por Categoria ou Busca Global)
  */
 @Composable
 private fun ChannelListPanel(
     selectedCategory: XtreamCategorySummary?,
+    categoriesList: List<XtreamCategorySummary>,
     rawChannels: List<LiveStreamChannelSummary>,
     filteredChannels: List<LiveStreamChannelSummary>,
     isLoading: Boolean,
     errorMessage: String?,
+    isGlobalSearchActive: Boolean,
+    hasLoadedAllLiveStreams: Boolean,
     selectedStreamId: String?,
     searchQuery: String,
     onSelectChannel: (String) -> Unit,
-    onUpdateSearchQuery: (String) -> Unit,
-    onRetryCategoryStreams: () -> Unit,
+    onRetryStreams: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -576,7 +687,7 @@ private fun ChannelListPanel(
             // Cabeçalho do Painel de Canais
             Column {
                 Text(
-                    text = selectedCategory?.name ?: "Canais de TV",
+                    text = if (isGlobalSearchActive) "Busca em Todos os Canais" else (selectedCategory?.name ?: "Canais de TV"),
                     color = TvTextPrimary,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
@@ -584,69 +695,24 @@ private fun ChannelListPanel(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (isLoading) "Carregando canais..." else "${filteredChannels.size} canais de ${rawChannels.size}",
+                    text = if (isLoading) {
+                        if (isGlobalSearchActive) "Pesquisando em todos os canais..." else "Carregando canais..."
+                    } else {
+                        if (isGlobalSearchActive) {
+                            "${filteredChannels.size} resultados encontrados"
+                        } else if (searchQuery.trim().length == 1) {
+                            "${filteredChannels.size} na categoria (digite 2+ caracteres para busca global)"
+                        } else {
+                            "${filteredChannels.size} canais de ${rawChannels.size}"
+                        }
+                    },
                     color = TvTextSecondary,
                     fontSize = 11.sp
                 )
             }
 
-            // Campo de Busca Instantânea de Canais (com alinhamento M3 e altura adaptável)
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onUpdateSearchQuery,
-                textStyle = TextStyle(
-                    fontSize = 13.sp,
-                    color = TvTextPrimary,
-                    fontWeight = FontWeight.Medium
-                ),
-                placeholder = {
-                    Text(
-                        text = "Buscar canal...",
-                        fontSize = 13.sp,
-                        color = TvTextMuted,
-                        fontWeight = FontWeight.Medium
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Buscar",
-                        tint = TvSecondaryBlue,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onUpdateSearchQuery("") },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Clear,
-                                contentDescription = "Limpar busca",
-                                tint = TvTextMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = TvFocusBorder,
-                    unfocusedBorderColor = TvSurfaceVariant,
-                    focusedContainerColor = TvSurface,
-                    unfocusedContainerColor = TvSurface,
-                    focusedTextColor = TvTextPrimary,
-                    unfocusedTextColor = TvTextPrimary
-                ),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-            )
-
             when {
-                isLoading -> {
+                isLoading && filteredChannels.isEmpty() -> {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -661,14 +727,14 @@ private fun ChannelListPanel(
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = "Consultando canais no servidor...",
+                                text = if (isGlobalSearchActive) "Consultando todos os canais do servidor..." else "Consultando canais no servidor...",
                                 color = TvTextSecondary,
                                 fontSize = 12.sp
                             )
                         }
                     }
                 }
-                errorMessage != null -> {
+                errorMessage != null && filteredChannels.isEmpty() -> {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -691,14 +757,14 @@ private fun ChannelListPanel(
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         OutlinedButton(
-                            onClick = onRetryCategoryStreams,
+                            onClick = onRetryStreams,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = TvSecondaryBlue)
                         ) {
                             Text("Tentar novamente", fontSize = 11.sp)
                         }
                     }
                 }
-                selectedCategory == null -> {
+                selectedCategory == null && !isGlobalSearchActive -> {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -712,7 +778,38 @@ private fun ChannelListPanel(
                         )
                     }
                 }
-                rawChannels.isEmpty() -> {
+                isGlobalSearchActive && rawChannels.isEmpty() && hasLoadedAllLiveStreams -> {
+                    // Diferencia um catálogo global legitimamente sem canais de uma busca sem correspondências
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.TvOff,
+                            contentDescription = null,
+                            tint = TvTextMuted,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Nenhum canal no catálogo",
+                            color = TvTextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "O provedor não retornou canais ao vivo no catálogo geral.",
+                            color = TvTextSecondary,
+                            fontSize = 11.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+                rawChannels.isEmpty() && !isGlobalSearchActive -> {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -758,7 +855,11 @@ private fun ChannelListPanel(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Nenhum canal corresponde a '$searchQuery'",
+                            text = if (isGlobalSearchActive) {
+                                "Nenhum canal corresponde a '$searchQuery' em todas as categorias."
+                            } else {
+                                "Nenhum canal corresponde a '$searchQuery'"
+                            },
                             color = TvTextSecondary,
                             fontSize = 11.sp,
                             textAlign = TextAlign.Center
@@ -774,6 +875,7 @@ private fun ChannelListPanel(
                             val isSelected = channel.streamId == selectedStreamId
                             val bg = if (isSelected) TvSurface else Color.Transparent
                             val border = if (isSelected) TvFocusBorder else TvSurfaceVariant
+                            val categoryName = categoriesList.firstOrNull { it.id == channel.categoryId }?.name
 
                             Surface(
                                 modifier = Modifier
@@ -823,15 +925,36 @@ private fun ChannelListPanel(
 
                                         Spacer(modifier = Modifier.width(10.dp))
 
-                                        // Nome do Canal
-                                        Text(
-                                            text = channel.name,
-                                            color = if (isSelected) TvTextPrimary else TvTextSecondary,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            // Nome do Canal
+                                            Text(
+                                                text = channel.name,
+                                                color = if (isSelected) TvTextPrimary else TvTextSecondary,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+
+                                            // Selo Discreto da Categoria de Origem na Busca Global
+                                            if (isGlobalSearchActive && !categoryName.isNullOrBlank()) {
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Surface(
+                                                    color = TvSurfaceVariant,
+                                                    shape = RoundedCornerShape(4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = categoryName,
+                                                        color = TvTextSecondary,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
 
                                     if (isSelected) {
@@ -1007,7 +1130,7 @@ private fun ChannelDetailsPanel(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Selecione um canal na lista alado para visualizar os detalhes.",
+                        text = "Selecione um canal na lista ao lado para visualizar os detalhes.",
                         color = TvTextSecondary,
                         fontSize = 12.sp,
                         textAlign = TextAlign.Center

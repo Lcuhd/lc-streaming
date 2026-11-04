@@ -1560,6 +1560,134 @@ class ActivationViewModelTest {
         }
     }
 
+    // --- TESTES DA FASE 2: INTEGRAÇÃO VISUAL DA BUSCA GLOBAL E SELEÇÃO DE CANAIS ---
+
+    @Test
+    fun testGlobalSearchAndChannelSelectionAcrossDifferentCategories() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            // 1. Resposta de categorias (Gerais id=10, Esportes id=20)
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "10", "category_name": "Gerais"}, {"category_id": "20", "category_name": "Esportes"}]""")
+            )
+
+            viewModel.openNavSection(AppNavSection.LIVE_TV)
+            assertEquals("10", viewModel.uiState.value.selectedLiveCategoryId)
+
+            // Resposta de canais locais da Categoria 10
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"stream_id": "1001", "name": "Globo HD", "category_id": "10", "num": 1}]""")
+            )
+
+            viewModel.loadLiveStreamsForCategory("10", "Gerais")
+            assertEquals("1001", viewModel.uiState.value.selectedStreamId)
+
+            // 2. Resposta do catálogo global de canais (contém canais de diferentes categorias)
+            val globalStreamsJson = """
+            [
+              {"stream_id": "1001", "name": "Globo HD", "category_id": "10", "num": 1},
+              {"stream_id": "2001", "name": "SporTV HD", "category_id": "20", "num": 2}
+            ]
+            """.trimIndent()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody(globalStreamsJson)
+            )
+
+            viewModel.loadAllLiveStreamsForSelectedList()
+            assertEquals(2, viewModel.uiState.value.allLiveStreams.size)
+
+            // Atualiza a busca para "SporTV" (pertencente à Categoria 20) enquanto a Categoria ativamente selecionada é a 10
+            viewModel.updateChannelSearchQuery("SporTV")
+            assertEquals("SporTV", viewModel.uiState.value.channelSearchQuery)
+
+            // Seleciona o canal encontrado "2001" pertencente à Categoria 20
+            viewModel.selectStreamChannel("2001")
+
+            // Confirma que a seleção do canal "2001" da Categoria 20 foi aceita com sucesso durante a busca global
+            assertEquals("2001", viewModel.uiState.value.selectedStreamId)
+
+            // 3. Limpa a busca ("")
+            viewModel.updateChannelSearchQuery("")
+
+            // Confirma que ao retornar à listagem normal, a Categoria 10 ("Gerais") é mantida,
+            // e a seleção no painel direito é restaurada para o canal "1001" pertencente à Categoria 10 ativa
+            val stateAfterClear = viewModel.uiState.value
+            assertEquals("", stateAfterClear.channelSearchQuery)
+            assertEquals("10", stateAfterClear.selectedLiveCategoryId)
+            assertEquals("1001", stateAfterClear.selectedStreamId, "A seleção no painel direito deve corresponder à Categoria A ativa após limpar a busca")
+        }
+    }
+
+    @Test
+    fun testClearingSearchQueryPreservesValidSelectionAndCategoryState() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "10", "category_name": "Gerais"}]""")
+            )
+
+            viewModel.openNavSection(AppNavSection.LIVE_TV)
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"stream_id": "1001", "name": "Globo HD", "category_id": "10"}]""")
+            )
+
+            viewModel.loadAllLiveStreamsForSelectedList()
+
+            viewModel.updateChannelSearchQuery("Globo")
+            viewModel.selectStreamChannel("1001")
+            assertEquals("1001", viewModel.uiState.value.selectedStreamId)
+
+            // Limpa o termo de busca
+            viewModel.updateChannelSearchQuery("")
+
+            // Confirma que a busca foi limpa e a seleção do canal "1001" FOI PRESERVADA
+            assertEquals("", viewModel.uiState.value.channelSearchQuery)
+            assertEquals("1001", viewModel.uiState.value.selectedStreamId)
+        }
+    }
+
     // --- TESTES DE CONCORRÊNCIA CONTROLADA COM RESPOSTAS RETIDAS (SUB-ETAPA 6.5A) ---
 
     @Test
@@ -1741,7 +1869,7 @@ class ActivationViewModelTest {
                 // Inicia busca retida de canais (300ms de atraso)
                 viewModel.loadLiveStreamsForCategory("10", "Cat 10", forceRefresh = true)
 
-                // Força atualização completa das categorias (que limpa o cache de canais)
+                // Força atualização completa das categorias (que chama invalidateAllStreamsRequests())
                 viewModel.loadLiveCategoriesForSelectedList(forceRefresh = true)
 
                 // Estado ANTES de concluir a resposta antiga atrasada:

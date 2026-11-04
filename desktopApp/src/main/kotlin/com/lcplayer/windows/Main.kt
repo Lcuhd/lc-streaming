@@ -52,7 +52,8 @@ fun main() = application {
                 onRefreshLiveCategories = { viewModel.loadLiveCategoriesForSelectedList(forceRefresh = true) },
                 onSelectStreamChannel = { streamId -> viewModel.selectStreamChannel(streamId) },
                 onUpdateChannelSearchQuery = { query -> viewModel.updateChannelSearchQuery(query) },
-                onRefreshCategoryStreams = { catId, catName -> viewModel.loadLiveStreamsForCategory(catId, catName, forceRefresh = true) }
+                onRefreshCategoryStreams = { catId, catName -> viewModel.loadLiveStreamsForCategory(catId, catName, forceRefresh = true) },
+                onLoadAllLiveStreams = { forceRefresh -> viewModel.loadAllLiveStreamsForSelectedList(forceRefresh) }
             )
         }
     }
@@ -71,7 +72,8 @@ private fun MainAppContent(
     onRefreshLiveCategories: () -> Unit,
     onSelectStreamChannel: (String) -> Unit,
     onUpdateChannelSearchQuery: (String) -> Unit,
-    onRefreshCategoryStreams: (String, String) -> Unit
+    onRefreshCategoryStreams: (String, String) -> Unit,
+    onLoadAllLiveStreams: (Boolean) -> Unit
 ) {
     // Permite entrada na navegação quando o dispositivo for ativado online (ACTIVE)
     val isDeviceActiveOnline = uiState.isOnlineConfirmed &&
@@ -89,6 +91,7 @@ private fun MainAppContent(
                         onSelectStreamChannel = onSelectStreamChannel,
                         onUpdateChannelSearchQuery = onUpdateChannelSearchQuery,
                         onRefreshCategoryStreams = onRefreshCategoryStreams,
+                        onLoadAllLiveStreams = onLoadAllLiveStreams,
                         onReturnToLists = onReturnToListsFromHome
                     )
                 }
