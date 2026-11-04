@@ -335,6 +335,34 @@ class WindowsDeviceRepository(
     }
 
     /**
+     * Gera a URL de reprodução direta para o canal e lista ativas especificadas.
+     * Valida se a lista existe em memória e possui status ACTIVE.
+     * Retorna null se as credenciais ou parâmetros forem inválidos ou se a lista for revogada/inativa.
+     */
+    suspend fun getLiveStreamPlaybackUrl(
+        listId: String,
+        streamId: String,
+        extension: String = "m3u8"
+    ): String? = withContext(ioDispatcher) {
+        if (listId.isBlank() || streamId.isBlank()) return@withContext null
+
+        val targetList = inMemoryLists.firstOrNull { it.id == listId && it.status == ListStatus.ACTIVE }
+            ?: return@withContext null
+
+        if (targetList.dns.isBlank() || targetList.username.isBlank() || targetList.password.isBlank()) {
+            return@withContext null
+        }
+
+        XtreamLiveClient.buildLiveStreamPlaybackUrl(
+            dns = targetList.dns,
+            username = targetList.username,
+            password = targetList.password,
+            streamId = streamId,
+            extension = extension
+        )
+    }
+
+    /**
      * Mantido para compatibilidade.
      */
     suspend fun checkDeviceStatusOnline(): WindowsLcAdminResponse = withContext(ioDispatcher) {

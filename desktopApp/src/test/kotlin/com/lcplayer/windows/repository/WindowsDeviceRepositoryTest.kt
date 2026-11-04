@@ -679,4 +679,177 @@ class WindowsDeviceRepositoryTest {
             )
         }
     }
+
+    // --- TESTES DA ETAPA 7.2A: RESOLUÇÃO SEGURA DE URLS DE REPRODUÇÃO (PLAYBACK URLS) ---
+
+    @Test
+    fun testBuildLiveStreamPlaybackUrlStandardAndCustomExtension() {
+        val urlM3u8 = XtreamLiveClient.buildLiveStreamPlaybackUrl(
+            dns = "http://servidor-teste.com:8080/",
+            username = "usr123",
+            password = "pwd123",
+            streamId = "5001",
+            extension = "m3u8"
+        )
+        assertEquals("http://servidor-teste.com:8080/live/usr123/pwd123/5001.m3u8", urlM3u8)
+
+        val urlTs = XtreamLiveClient.buildLiveStreamPlaybackUrl(
+            dns = "https://play.provider.net",
+            username = "usr123",
+            password = "pwd123",
+            streamId = "5001",
+            extension = ".ts"
+        )
+        assertEquals("https://play.provider.net/live/usr123/pwd123/5001.ts", urlTs)
+    }
+
+    @Test
+    fun testBuildLiveStreamPlaybackUrlSpacesEncodedAsPercent20AndPreservedCredentials() {
+        // Valida que espaços no usuário e na senha são codificados como %20 (e NÃO como +), preservando espaços em credenciais secretas
+        val urlSpaces = XtreamLiveClient.buildLiveStreamPlaybackUrl(
+            dns = "http://servidor-teste.com",
+            username = "user name",
+            password = " p a s s ",
+            streamId = "5001",
+            extension = "m3u8"
+        )
+        assertEquals("http://servidor-teste.com/live/user%20name/%20p%20a%20s%20s%20/5001.m3u8", urlSpaces)
+    }
+
+    @Test
+    fun testBuildLiveStreamPlaybackUrlSpecialCharactersEncoding() {
+        val urlEncoded = XtreamLiveClient.buildLiveStreamPlaybackUrl(
+            dns = "http://servidor-teste.com",
+            username = "user@domain.com",
+            password = "p#s\$w%rd",
+            streamId = "9999",
+            extension = "m3u8"
+        )
+        assertEquals("http://servidor-teste.com/live/user@domain.com/p%23s\$w%25rd/9999.m3u8", urlEncoded)
+    }
+
+    @Test
+    fun testBuildLiveStreamPlaybackUrlEmptyExtensionOmitsDot() {
+        val urlNoExt = XtreamLiveClient.buildLiveStreamPlaybackUrl(
+            dns = "http://servidor-teste.com",
+            username = "usr123",
+            password = "pwd123",
+            streamId = "5001",
+            extension = ""
+        )
+        assertEquals("http://servidor-teste.com/live/usr123/pwd123/5001", urlNoExt)
+    }
+
+    @Test
+    fun testBuildLiveStreamPlaybackUrlRejectsInvalidBaseAddressAndUnsupportedExtension() {
+        // Endereços-base inválidos / malformados ou esquemas não HTTP/HTTPS devem retornar null
+        assertNull(XtreamLiveClient.buildLiveStreamPlaybackUrl("invalid_url", "usr", "pwd", "5001", "m3u8"))
+        assertNull(XtreamLiveClient.buildLiveStreamPlaybackUrl("ftp://server.com", "usr", "pwd", "5001", "m3u8"))
+        assertNull(XtreamLiveClient.buildLiveStreamPlaybackUrl("http://", "usr", "pwd", "5001", "m3u8"))
+
+        // Extensões de vídeo não suportadas (aceita apenas "m3u8", "ts" ou "")
+        assertNull(XtreamLiveClient.buildLiveStreamPlaybackUrl("http://dns.com", "usr", "pwd", "5001", "mp4"))
+        assertNull(XtreamLiveClient.buildLiveStreamPlaybackUrl("http://dns.com", "usr", "pwd", "5001", "mkv"))
+        assertNull(XtreamLiveClient.buildLiveStreamPlaybackUrl("http://dns.com", "usr", "pwd", "5001", "m3u8_invalid"))
+    }
+
+    @Test
+    fun testBuildLiveStreamPlaybackUrlInvalidOrBlankParametersReturnNull() {
+        assertNull(XtreamLiveClient.buildLiveStreamPlaybackUrl("", "usr", "pwd", "5001", "m3u8"))
+        assertNull(XtreamLiveClient.buildLiveStreamPlaybackUrl("http://dns.com", "", "pwd", "5001", "m3u8"))
+        assertNull(XtreamLiveClient.buildLiveStreamPlaybackUrl("http://dns.com", "usr", "", "5001", "m3u8"))
+        assertNull(XtreamLiveClient.buildLiveStreamPlaybackUrl("http://dns.com", "usr", "pwd", "   ", "m3u8"))
+    }
+
+    @Test
+    fun testGetLiveStreamPlaybackUrlWithActiveList() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Playback Test",
+              "dns": "$serverUrl",
+              "username": "usr_active",
+              "password": "pwd_active",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        val playbackUrl = repository.getLiveStreamPlaybackUrl("101", "7001", "m3u8")
+        assertNotNull(playbackUrl)
+        assertEquals("$serverUrl/live/usr_active/pwd_active/7001.m3u8", playbackUrl)
+    }
+
+    @Test
+    fun testGetLiveStreamPlaybackUrlIsolationAndRevocation() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Valida",
+              "dns": "$serverUrl",
+              "username": "usr_valid",
+              "password": "pwd_valid",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        // 1. Tentar obter URL para ID de lista inexistente retorna null
+        assertNull(repository.getLiveStreamPlaybackUrl("invalid_list_999", "7001", "m3u8"))
+
+        // 2. Tentar obter URL com streamId em branco retorna null
+        assertNull(repository.getLiveStreamPlaybackUrl("101", "  ", "m3u8"))
+
+        // 3. Simula revogação online
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "blocked"}""")
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        // 4. A lista revogada '101' foi limpa e não gera URL de playback
+        assertNull(repository.getLiveStreamPlaybackUrl("101", "7001", "m3u8"))
+    }
 }

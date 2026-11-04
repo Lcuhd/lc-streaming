@@ -4,6 +4,7 @@ import com.lcplayer.windows.model.LiveCategoriesResult
 import com.lcplayer.windows.model.LiveStreamChannelSummary
 import com.lcplayer.windows.model.LiveStreamsResult
 import com.lcplayer.windows.model.XtreamCategorySummary
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -76,6 +77,58 @@ class XtreamLiveClient(
                 "$base&category_id=$encodedCat"
             } else {
                 base
+            }
+        }
+
+        /**
+         * Constrói a URL de reprodução direta de um canal de TV ao vivo no padrão Xtream Codes utilizando HttpUrl.Builder.
+         * Formato: $cleanDns/live/$username/$password/$cleanStreamId.$ext
+         * - Rejeita endereços-base malformados ou esquemas não HTTP/HTTPS.
+         * - Valida extensões suportadas ("m3u8", "ts" ou "").
+         * - Preserva credenciais sem remoção de espaços secretos.
+         * - Garante codificação de caminho usando %20 para espaços em vez de +.
+         * Retorna null se qualquer parâmetro for inválido ou malformado.
+         */
+        fun buildLiveStreamPlaybackUrl(
+            dns: String,
+            username: String,
+            password: String,
+            streamId: String,
+            extension: String
+        ): String? {
+            if (dns.isBlank() || username.isEmpty() || password.isEmpty()) {
+                return null
+            }
+
+            val cleanStreamId = streamId.trim()
+            if (cleanStreamId.isBlank()) {
+                return null
+            }
+
+            // Valida estritamente a extensão de vídeo (aceita apenas "m3u8", "ts" ou "")
+            val cleanExt = extension.trim().lowercase().removePrefix(".")
+            if (cleanExt.isNotEmpty() && cleanExt != "m3u8" && cleanExt != "ts") {
+                return null
+            }
+
+            val baseUrl = dns.trim().toHttpUrlOrNull() ?: return null
+
+            if (baseUrl.scheme != "http" && baseUrl.scheme != "https") {
+                return null
+            }
+
+            val streamSegment = if (cleanExt.isNotEmpty()) "$cleanStreamId.$cleanExt" else cleanStreamId
+
+            return try {
+                baseUrl.newBuilder()
+                    .addPathSegment("live")
+                    .addPathSegment(username)
+                    .addPathSegment(password)
+                    .addPathSegment(streamSegment)
+                    .build()
+                    .toString()
+            } catch (_: Exception) {
+                null
             }
         }
 
