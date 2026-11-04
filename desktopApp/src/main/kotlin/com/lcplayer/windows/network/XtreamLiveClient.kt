@@ -251,6 +251,51 @@ class XtreamLiveClient(
         }
     }
 
+    /**
+     * Consulta o catálogo completo de canais de TV ao vivo no endpoint 'get_live_streams' sem filtro de categoria.
+     */
+    fun fetchAllLiveStreams(
+        dns: String,
+        username: String,
+        password: String
+    ): LiveStreamsResult {
+        if (dns.isBlank() || username.isBlank() || password.isBlank()) {
+            return LiveStreamsResult.AuthError(
+                displayMessage = "Credenciais da lista não fornecidas",
+                categoryId = "ALL"
+            )
+        }
+
+        val url = try {
+            buildLiveStreamsUrl(dns, username, password, categoryId = null)
+        } catch (e: Exception) {
+            return LiveStreamsResult.NetworkError(
+                displayMessage = "Endereço do servidor ou parâmetros da requisição inválidos",
+                categoryId = "ALL"
+            )
+        }
+
+        return when (val response = executeStreamsRequest(url, categoryId = "ALL")) {
+            is InternalStreamsResponse.Success -> {
+                LiveStreamsResult.Success(
+                    categoryId = "ALL",
+                    categoryName = "Todos os Canais",
+                    channels = response.channels
+                )
+            }
+            is InternalStreamsResponse.AuthError -> {
+                LiveStreamsResult.AuthError(response.displayMessage, categoryId = "ALL")
+            }
+            is InternalStreamsResponse.NetworkError -> {
+                LiveStreamsResult.NetworkError(
+                    displayMessage = response.displayMessage,
+                    categoryId = "ALL",
+                    isTimeout = response.isTimeout
+                )
+            }
+        }
+    }
+
     private fun executeStreamsRequest(url: String, categoryId: String): InternalStreamsResponse {
         val request = try {
             Request.Builder()

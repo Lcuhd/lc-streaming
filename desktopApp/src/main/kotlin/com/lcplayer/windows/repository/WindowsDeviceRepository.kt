@@ -285,6 +285,56 @@ class WindowsDeviceRepository(
     }
 
     /**
+     * Consulta o catálogo completo de canais de TV ao vivo da lista especificada sem filtro de categoria.
+     * Exige um ID de lista não vazio e valida a autorização antes e após a requisição.
+     */
+    suspend fun fetchAllLiveStreams(listId: String): LiveStreamsResult = withContext(ioDispatcher) {
+        if (listId.isBlank()) {
+            return@withContext LiveStreamsResult.AuthError(
+                displayMessage = "Identificador de lista não fornecido",
+                categoryId = "ALL"
+            )
+        }
+
+        val targetList = inMemoryLists.firstOrNull { it.id == listId }
+            ?: return@withContext LiveStreamsResult.AuthError(
+                displayMessage = "Lista selecionada não encontrada ou não autorizada",
+                categoryId = "ALL"
+            )
+
+        if (targetList.status != ListStatus.ACTIVE) {
+            return@withContext LiveStreamsResult.AuthError(
+                displayMessage = "Lista selecionada não está ativa",
+                categoryId = "ALL"
+            )
+        }
+
+        if (targetList.dns.isBlank() || targetList.username.isBlank() || targetList.password.isBlank()) {
+            return@withContext LiveStreamsResult.AuthError(
+                displayMessage = "Credenciais da lista incompletas",
+                categoryId = "ALL"
+            )
+        }
+
+        val result = xtreamLiveClient.fetchAllLiveStreams(
+            dns = targetList.dns,
+            username = targetList.username,
+            password = targetList.password
+        )
+
+        // Pós-verificação de autorização: garante que a lista continua autorizada em memória após a requisição
+        val isStillAuthorized = inMemoryLists.any { it.id == listId && it.status == ListStatus.ACTIVE }
+        if (!isStillAuthorized) {
+            return@withContext LiveStreamsResult.AuthError(
+                displayMessage = "Autorização da lista foi revogada durante a consulta",
+                categoryId = "ALL"
+            )
+        }
+
+        result
+    }
+
+    /**
      * Mantido para compatibilidade.
      */
     suspend fun checkDeviceStatusOnline(): WindowsLcAdminResponse = withContext(ioDispatcher) {

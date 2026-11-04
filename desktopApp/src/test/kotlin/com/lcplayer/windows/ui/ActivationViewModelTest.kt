@@ -14,6 +14,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -1102,6 +1103,460 @@ class ActivationViewModelTest {
             assertEquals("20", state.selectedLiveCategoryId)
             assertNotNull(state.liveStreamsMap["10"])
             assertEquals("2020", state.selectedStreamId, "O canal da Categoria A não deve sobrescrever o selectedStreamId da Categoria B")
+        }
+    }
+
+    // --- TESTES DE BUSCA GLOBAL DE CANAIS (SUB-ETAPA 6.5B - FASE 1 REFINADA) ---
+
+    @Test
+    fun testLoadAllLiveStreamsForSelectedListOnDemandAndCache() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "10", "category_name": "Cat 10"}]""")
+            )
+
+            viewModel.openNavSection(AppNavSection.LIVE_TV)
+
+            val allStreamsJson = """
+            [
+              {"stream_id": "1001", "name": "Globo HD", "category_id": "10", "num": 1},
+              {"stream_id": "2001", "name": "SporTV HD", "category_id": "20", "num": 2}
+            ]
+            """.trimIndent()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody(allStreamsJson)
+            )
+
+            viewModel.loadAllLiveStreamsForSelectedList()
+
+            val state = viewModel.uiState.value
+            assertEquals(2, state.allLiveStreams.size)
+            assertTrue(state.hasLoadedAllLiveStreams)
+            assertEquals("1001", state.allLiveStreams[0].streamId)
+            assertEquals("Globo HD", state.allLiveStreams[0].name)
+            assertNull(state.allLiveStreamsErrorMessage)
+            assertFalse(state.isLoadingAllLiveStreams)
+
+            val reqCountFirst = mockWebServer.requestCount
+
+            // 2ª consulta do catálogo global sem forceRefresh -> Usa o cache em memória
+            viewModel.loadAllLiveStreamsForSelectedList(forceRefresh = false)
+            assertEquals(reqCountFirst, mockWebServer.requestCount)
+        }
+    }
+
+    @Test
+    fun testLoadAllLiveStreamsForSelectedListForceRefreshReQueriesServer() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "10", "category_name": "Cat 10"}]""")
+            )
+
+            viewModel.openNavSection(AppNavSection.LIVE_TV)
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"stream_id": "1001", "name": "Globo HD", "category_id": "10"}]""")
+            )
+
+            viewModel.loadAllLiveStreamsForSelectedList()
+            val reqCountFirst = mockWebServer.requestCount
+
+            // Chamada com forceRefresh = true -> Dispara nova chamada de rede ao servidor
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"stream_id": "1001", "name": "Globo HD", "category_id": "10"}, {"stream_id": "2001", "name": "SporTV", "category_id": "20"}]""")
+            )
+
+            viewModel.loadAllLiveStreamsForSelectedList(forceRefresh = true)
+
+            assertEquals(reqCountFirst + 1, mockWebServer.requestCount)
+            assertEquals(2, viewModel.uiState.value.allLiveStreams.size)
+            assertTrue(viewModel.uiState.value.hasLoadedAllLiveStreams)
+        }
+    }
+
+    @Test
+    fun testLoadAllLiveStreamsErrorHandling() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "10", "category_name": "Cat 10"}]""")
+            )
+
+            viewModel.openNavSection(AppNavSection.LIVE_TV)
+
+            // HTTP 503 no catálogo global
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(503)
+                    .setBody("""{"error": "unavailable"}""")
+            )
+
+            viewModel.loadAllLiveStreamsForSelectedList()
+
+            val errorState = viewModel.uiState.value
+            assertTrue(errorState.allLiveStreams.isEmpty())
+            assertFalse(errorState.hasLoadedAllLiveStreams)
+            assertNotNull(errorState.allLiveStreamsErrorMessage)
+            assertFalse(errorState.isLoadingAllLiveStreams)
+        }
+    }
+
+    @Test
+    fun testChangingListClearsAllLiveStreamsCache() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr1", "password": "pwd1", "status": "active"}, {"id": "102", "title": "Lista 2", "dns": "$serverUrl", "username": "usr2", "password": "pwd2", "status": "active"}]}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "10", "category_name": "Cat 10"}]""")
+            )
+
+            viewModel.openNavSection(AppNavSection.LIVE_TV)
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"stream_id": "1001", "name": "Canal Lista 1", "category_id": "10"}]""")
+            )
+
+            viewModel.loadAllLiveStreamsForSelectedList()
+            assertFalse(viewModel.uiState.value.allLiveStreams.isEmpty())
+
+            // Troca de lista para '102' -> Limpa todo o catálogo global da lista anterior
+            viewModel.selectListAndOpenHome("102")
+
+            val stateAfterChange = viewModel.uiState.value
+            assertEquals("102", stateAfterChange.selectedListId)
+            assertTrue(stateAfterChange.allLiveStreams.isEmpty(), "allLiveStreams deve ser zerado ao trocar de lista")
+            assertFalse(stateAfterChange.hasLoadedAllLiveStreams)
+            assertNull(stateAfterChange.allLiveStreamsErrorMessage)
+            assertFalse(stateAfterChange.isLoadingAllLiveStreams)
+        }
+    }
+
+    @Test
+    fun testSimultaneousGlobalRequestsDoNotDuplicate() {
+        runBlocking {
+            withTimeout(5000) {
+                val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+                val globalStreamsRequestCount = AtomicInteger(0)
+
+                mockWebServer.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val path = request.path.orEmpty()
+                        return when {
+                            path.contains("device-status") -> {
+                                MockResponse().setResponseCode(200).setBody("""{"status": "active"}""")
+                            }
+                            path.contains("device-lists") -> {
+                                MockResponse().setResponseCode(200).setBody("""{"status": "active", "lists": [{"id": "101", "title": "L1", "dns": "$serverUrl", "username": "u1", "password": "p1", "status": "active"}]}""")
+                            }
+                            path.contains("get_live_categories") -> {
+                                MockResponse().setResponseCode(200).setBody("""[{"category_id": "10", "category_name": "Cat 10"}]""")
+                            }
+                            path.contains("action=get_live_streams") && !path.contains("category_id=") -> {
+                                globalStreamsRequestCount.incrementAndGet()
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setHeader("Content-Type", "application/json")
+                                    .setBody("""[{"stream_id": "1001", "name": "Globo HD", "category_id": "10"}]""")
+                                    .setBodyDelay(300, TimeUnit.MILLISECONDS)
+                            }
+                            else -> MockResponse().setResponseCode(404)
+                        }
+                    }
+                }
+
+                val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.IO)
+                viewModel.initialize()
+
+                while (!viewModel.uiState.value.isOnlineConfirmed) {
+                    delay(50)
+                }
+
+                viewModel.openNavSection(AppNavSection.LIVE_TV)
+
+                // 1ª requisição do catálogo global (retida por 300ms de atraso no corpo HTTP)
+                viewModel.loadAllLiveStreamsForSelectedList(forceRefresh = true)
+
+                // Aguarda o início e envio da 1ª requisição no OkHttp/MockWebServer
+                while (globalStreamsRequestCount.get() == 0) {
+                    delay(20)
+                }
+
+                assertTrue(viewModel.uiState.value.isLoadingAllLiveStreams)
+
+                // 2ª chamada imediata enquanto a 1ª está em andamento -> Rejeita duplicada sem disparar nova requisição HTTP
+                viewModel.loadAllLiveStreamsForSelectedList(forceRefresh = false)
+
+                // Asserção explícita: confirma que EXATAMENTE 1 requisição HTTP global (sem category_id) foi recebida pelo servidor
+                assertEquals(1, globalStreamsRequestCount.get(), "Exatamente UMA requisição HTTP do catálogo global deve ser recebida pelo servidor durante as duas chamadas concorrentes")
+
+                delay(400)
+
+                val state = viewModel.uiState.value
+                assertEquals(1, state.allLiveStreams.size)
+                assertEquals("1001", state.allLiveStreams[0].streamId)
+                assertFalse(state.isLoadingAllLiveStreams)
+            }
+        }
+    }
+
+    @Test
+    fun testSuccessfullyLoadedEmptyGlobalCatalogIsCached() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "10", "category_name": "Cat 10"}]""")
+            )
+
+            viewModel.openNavSection(AppNavSection.LIVE_TV)
+
+            // Retorna lista VAZIA de canais globais
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[]""")
+            )
+
+            viewModel.loadAllLiveStreamsForSelectedList()
+
+            val state = viewModel.uiState.value
+            assertTrue(state.allLiveStreams.isEmpty())
+            assertTrue(state.hasLoadedAllLiveStreams, "hasLoadedAllLiveStreams deve ser true após resposta 200 vazia")
+            assertNull(state.allLiveStreamsErrorMessage)
+            val reqCountFirst = mockWebServer.requestCount
+
+            // 2ª consulta do catálogo global vazio sem forceRefresh -> Usa o cache e NÃO faz nova requisição de rede
+            viewModel.loadAllLiveStreamsForSelectedList(forceRefresh = false)
+            assertEquals(reqCountFirst, mockWebServer.requestCount)
+        }
+    }
+
+    @Test
+    fun testControlledConcurrentPendingGlobalRequestDiscardedOnExitingAndReenteringLiveTv() {
+        runBlocking {
+            withTimeout(5000) {
+                val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+                mockWebServer.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val path = request.path.orEmpty()
+                        return when {
+                            path.contains("device-status") -> {
+                                MockResponse().setResponseCode(200).setBody("""{"status": "active"}""")
+                            }
+                            path.contains("device-lists") -> {
+                                MockResponse().setResponseCode(200).setBody("""{"status": "active", "lists": [{"id": "101", "title": "L1", "dns": "$serverUrl", "username": "u1", "password": "p1", "status": "active"}]}""")
+                            }
+                            path.contains("get_live_categories") -> {
+                                MockResponse().setResponseCode(200).setBody("""[{"category_id": "10", "category_name": "Cat 10"}]""")
+                            }
+                            path.contains("action=get_live_streams") -> {
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setHeader("Content-Type", "application/json")
+                                    .setBody("""[{"stream_id": "1001", "name": "Canal Global", "category_id": "10"}]""")
+                                    .setBodyDelay(300, TimeUnit.MILLISECONDS)
+                            }
+                            else -> MockResponse().setResponseCode(404)
+                        }
+                    }
+                }
+
+                val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.IO)
+                viewModel.initialize()
+
+                while (!viewModel.uiState.value.isOnlineConfirmed) {
+                    delay(50)
+                }
+
+                viewModel.openNavSection(AppNavSection.LIVE_TV)
+
+                // Dispara busca global com atraso de 300ms
+                viewModel.loadAllLiveStreamsForSelectedList(forceRefresh = true)
+                assertTrue(viewModel.uiState.value.isLoadingAllLiveStreams)
+
+                // Sai de TV Online para Home
+                viewModel.openNavSection(AppNavSection.HOME)
+
+                // Aguarda a resposta atrasada ser entregue e ser descartada
+                delay(400)
+
+                val stateAfterExit = viewModel.uiState.value
+                assertEquals(AppNavSection.HOME, stateAfterExit.currentNavSection)
+                assertFalse(stateAfterExit.isLoadingAllLiveStreams)
+                assertTrue(stateAfterExit.allLiveStreams.isEmpty(), "A resposta global obsoleta deve ser descartada")
+
+                // Re-entra em TV Online e dispara nova busca global
+                viewModel.openNavSection(AppNavSection.LIVE_TV)
+                viewModel.loadAllLiveStreamsForSelectedList(forceRefresh = true)
+
+                // Confirma que a nova requisição NÃO fica bloqueada e inicia normalmente
+                assertTrue(viewModel.uiState.value.isLoadingAllLiveStreams)
+
+                delay(400)
+
+                val stateAfterReentry = viewModel.uiState.value
+                assertEquals(AppNavSection.LIVE_TV, stateAfterReentry.currentNavSection)
+                assertFalse(stateAfterReentry.isLoadingAllLiveStreams)
+                assertEquals(1, stateAfterReentry.allLiveStreams.size)
+            }
+        }
+    }
+
+    @Test
+    fun testStaleGlobalResponseDiscardedAfterCategoryForceRefresh() {
+        runBlocking {
+            withTimeout(5000) {
+                val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+                mockWebServer.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val path = request.path.orEmpty()
+                        return when {
+                            path.contains("device-status") -> {
+                                MockResponse().setResponseCode(200).setBody("""{"status": "active"}""")
+                            }
+                            path.contains("device-lists") -> {
+                                MockResponse().setResponseCode(200).setBody("""{"status": "active", "lists": [{"id": "101", "title": "L1", "dns": "$serverUrl", "username": "u1", "password": "p1", "status": "active"}]}""")
+                            }
+                            path.contains("get_live_categories") -> {
+                                MockResponse().setResponseCode(200).setBody("""[{"category_id": "10", "category_name": "Cat 10"}]""")
+                            }
+                            path.contains("action=get_live_streams") -> {
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setHeader("Content-Type", "application/json")
+                                    .setBody("""[{"stream_id": "999", "name": "Canal Obsoleto", "category_id": "10"}]""")
+                                    .setBodyDelay(300, TimeUnit.MILLISECONDS)
+                            }
+                            else -> MockResponse().setResponseCode(404)
+                        }
+                    }
+                }
+
+                val viewModel = ActivationViewModel(repository, ioDispatcher = Dispatchers.IO)
+                viewModel.initialize()
+
+                while (!viewModel.uiState.value.isOnlineConfirmed) {
+                    delay(50)
+                }
+
+                viewModel.openNavSection(AppNavSection.LIVE_TV)
+
+                // Inicia busca global retida (300ms de atraso)
+                viewModel.loadAllLiveStreamsForSelectedList(forceRefresh = true)
+                assertTrue(viewModel.uiState.value.isLoadingAllLiveStreams)
+
+                // Força atualização completa das categorias (que chama invalidateAllStreamsRequests())
+                viewModel.loadLiveCategoriesForSelectedList(forceRefresh = true)
+
+                // Estado ANTES de concluir a resposta antiga atrasada:
+                val stateBefore = viewModel.uiState.value
+                assertTrue(stateBefore.allLiveStreams.isEmpty(), "Catálogo global deve estar limpo após o forceRefresh de categorias")
+
+                // Aguarda a entrega da resposta antiga atrasada
+                delay(400)
+
+                // Estado DEPOIS de entregar a resposta antiga atrasada:
+                val stateAfter = viewModel.uiState.value
+                assertTrue(stateAfter.allLiveStreams.isEmpty(), "A resposta obsoleta do catálogo global NÃO deve reaparecer no cache")
+                assertFalse(stateAfter.hasLoadedAllLiveStreams)
+                assertFalse(stateAfter.isLoadingAllLiveStreams)
+            }
         }
     }
 

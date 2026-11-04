@@ -46,7 +46,12 @@ data class ActivationUiState(
     val liveStreamsErrorMap: Map<String, String> = emptyMap(),
     val selectedStreamId: String? = null,
     val channelSearchQuery: String = "",
-    // -----------------------------------------------------------
+    // --- Campos de Busca Global de Canais (Sub-Etapa 6.5B - Fase 1 Refinada) ---
+    val allLiveStreams: List<LiveStreamChannelSummary> = emptyList(),
+    val hasLoadedAllLiveStreams: Boolean = false,
+    val isLoadingAllLiveStreams: Boolean = false,
+    val allLiveStreamsErrorMessage: String? = null,
+    // -----------------------------------------------------------------
     val isLoadingLocal: Boolean = false,
     val isCheckingOnline: Boolean = false,
     val isOnlineConfirmed: Boolean = false,
@@ -67,6 +72,9 @@ class ActivationViewModel(
     // Contador atômico de geração de requisições para categorias
     private val liveCategoriesRequestId = AtomicLong(0L)
 
+    // Contador atômico de geração de requisições para o catálogo global de canais
+    private val allLiveStreamsRequestId = AtomicLong(0L)
+
     // Contadores de geração de requisições independentes por categoria de canais
     private val liveStreamsRequestIdMap = ConcurrentHashMap<String, AtomicLong>()
 
@@ -77,6 +85,7 @@ class ActivationViewModel(
 
     private fun invalidateAllStreamsRequests() {
         liveStreamsRequestIdMap.values.forEach { it.incrementAndGet() }
+        allLiveStreamsRequestId.incrementAndGet()
     }
 
     fun initialize() {
@@ -137,7 +146,8 @@ class ActivationViewModel(
         _uiState.value = _uiState.value.copy(
             currentNavSection = section,
             isLoadingLiveCategories = if (section != AppNavSection.LIVE_TV) false else _uiState.value.isLoadingLiveCategories,
-            loadingStreamCategoryIds = if (leavingLiveTv) emptySet() else _uiState.value.loadingStreamCategoryIds
+            loadingStreamCategoryIds = if (leavingLiveTv) emptySet() else _uiState.value.loadingStreamCategoryIds,
+            isLoadingAllLiveStreams = if (leavingLiveTv) false else _uiState.value.isLoadingAllLiveStreams
         )
 
         if (section == AppNavSection.LIVE_TV) {
@@ -192,7 +202,11 @@ class ActivationViewModel(
             liveStreamsMap = if (forceRefresh) emptyMap() else currentState.liveStreamsMap,
             loadingStreamCategoryIds = if (forceRefresh) emptySet() else currentState.loadingStreamCategoryIds,
             liveStreamsErrorMap = if (forceRefresh) emptyMap() else currentState.liveStreamsErrorMap,
-            selectedStreamId = if (forceRefresh) null else currentState.selectedStreamId
+            selectedStreamId = if (forceRefresh) null else currentState.selectedStreamId,
+            allLiveStreams = if (forceRefresh) emptyList() else currentState.allLiveStreams,
+            hasLoadedAllLiveStreams = if (forceRefresh) false else currentState.hasLoadedAllLiveStreams,
+            isLoadingAllLiveStreams = if (forceRefresh) false else currentState.isLoadingAllLiveStreams,
+            allLiveStreamsErrorMessage = if (forceRefresh) null else currentState.allLiveStreamsErrorMessage
         )
 
         scope.launch(ioDispatcher) {
@@ -341,6 +355,97 @@ class ActivationViewModel(
     }
 
     /**
+     * Consulta o catálogo completo de canais de TV ao vivo sob demanda para a lista selecionada.
+     * Alimenta o cache global em memória e popula opcionalmente os canais por categoria.
+     */
+    fun loadAllLiveStreamsForSelectedList(forceRefresh: Boolean = false) {
+        val currentState = _uiState.value
+        val targetListId = currentState.selectedListId
+
+        if (!currentState.isOnlineConfirmed || currentState.credentials?.status != ActivationStatus.ACTIVE) {
+            _uiState.value = _uiState.value.copy(
+                allLiveStreams = emptyList(),
+                hasLoadedAllLiveStreams = false,
+                isLoadingAllLiveStreams = false,
+                allLiveStreamsErrorMessage = "Dispositivo não está ativo ou não foi verificado online"
+            )
+            return
+        }
+
+        if (targetListId.isNullOrBlank() || currentState.listSummaries.none { it.id == targetListId }) {
+            _uiState.value = _uiState.value.copy(
+                allLiveStreams = emptyList(),
+                hasLoadedAllLiveStreams = false,
+                isLoadingAllLiveStreams = false,
+                allLiveStreamsErrorMessage = "Nenhuma lista ativa selecionada"
+            )
+            return
+        }
+
+        // Evita requisições duplicadas simultâneas ou re-consultas de um catálogo já carregado com sucesso (mesmo vazio), exceto com forceRefresh = true
+        if (currentState.isLoadingAllLiveStreams || (currentState.hasLoadedAllLiveStreams && !forceRefresh)) return
+
+        val requestId = allLiveStreamsRequestId.incrementAndGet()
+
+        _uiState.value = _uiState.value.copy(
+            isLoadingAllLiveStreams = true,
+            allLiveStreamsErrorMessage = null
+        )
+
+        scope.launch(ioDispatcher) {
+            val result = repository.fetchAllLiveStreams(targetListId)
+
+            val latestState = _uiState.value
+            val isRequestCurrent = requestId == allLiveStreamsRequestId.get()
+
+            if (!isRequestCurrent ||
+                latestState.selectedListId != targetListId ||
+                latestState.currentNavSection != AppNavSection.LIVE_TV ||
+                !latestState.isOnlineConfirmed ||
+                latestState.credentials?.status != ActivationStatus.ACTIVE ||
+                latestState.listSummaries.none { it.id == targetListId }
+            ) {
+                if (isRequestCurrent) {
+                    _uiState.value = _uiState.value.copy(isLoadingAllLiveStreams = false)
+                }
+                return@launch
+            }
+
+            when (result) {
+                is LiveStreamsResult.Success -> {
+                    val streamsByCat = result.channels.groupBy { it.categoryId ?: "" }
+                    val currentMap = _uiState.value.liveStreamsMap
+                    val updatedMap = currentMap + streamsByCat.filterKeys { it.isNotBlank() }
+
+                    _uiState.value = _uiState.value.copy(
+                        allLiveStreams = result.channels,
+                        hasLoadedAllLiveStreams = true,
+                        liveStreamsMap = updatedMap,
+                        isLoadingAllLiveStreams = false,
+                        allLiveStreamsErrorMessage = null
+                    )
+                }
+                is LiveStreamsResult.AuthError -> {
+                    _uiState.value = _uiState.value.copy(
+                        allLiveStreams = emptyList(),
+                        hasLoadedAllLiveStreams = false,
+                        isLoadingAllLiveStreams = false,
+                        allLiveStreamsErrorMessage = result.displayMessage
+                    )
+                }
+                is LiveStreamsResult.NetworkError -> {
+                    _uiState.value = _uiState.value.copy(
+                        allLiveStreams = emptyList(),
+                        hasLoadedAllLiveStreams = false,
+                        isLoadingAllLiveStreams = false,
+                        allLiveStreamsErrorMessage = result.displayMessage
+                    )
+                }
+            }
+        }
+    }
+
+    /**
      * Seleciona uma categoria de TV ao vivo e carrega seus canais sob demanda.
      * Atualiza o selectedStreamId para o primeiro canal da nova categoria (se já disponível em cache).
      */
@@ -359,14 +464,17 @@ class ActivationViewModel(
     }
 
     /**
-     * Seleciona um canal de TV ao vivo, desde que ele pertença aos canais carregados da categoria ativa atual.
+     * Seleciona um canal de TV ao vivo, desde que ele pertença aos canais carregados da categoria ativa atual ou do catálogo global.
      */
     fun selectStreamChannel(streamId: String) {
-        val currentCatId = _uiState.value.selectedLiveCategoryId ?: return
-        val currentCatChannels = _uiState.value.liveStreamsMap[currentCatId] ?: emptyList()
-        val channelBelongsToCurrentCat = currentCatChannels.any { it.streamId == streamId }
+        val currentCatId = _uiState.value.selectedLiveCategoryId
+        val currentCatChannels = currentCatId?.let { _uiState.value.liveStreamsMap[it] } ?: emptyList()
+        val allChannels = _uiState.value.allLiveStreams
 
-        if (channelBelongsToCurrentCat) {
+        val channelExistsInCurrent = currentCatChannels.any { it.streamId == streamId } ||
+                allChannels.any { it.streamId == streamId }
+
+        if (channelExistsInCurrent) {
             _uiState.value = _uiState.value.copy(selectedStreamId = streamId)
         }
     }
@@ -401,7 +509,11 @@ class ActivationViewModel(
                 loadingStreamCategoryIds = if (isNewList) emptySet() else _uiState.value.loadingStreamCategoryIds,
                 liveStreamsErrorMap = if (isNewList) emptyMap() else _uiState.value.liveStreamsErrorMap,
                 selectedStreamId = if (isNewList) null else _uiState.value.selectedStreamId,
-                channelSearchQuery = if (isNewList) "" else _uiState.value.channelSearchQuery
+                channelSearchQuery = if (isNewList) "" else _uiState.value.channelSearchQuery,
+                allLiveStreams = if (isNewList) emptyList() else _uiState.value.allLiveStreams,
+                hasLoadedAllLiveStreams = if (isNewList) false else _uiState.value.hasLoadedAllLiveStreams,
+                isLoadingAllLiveStreams = if (isNewList) false else _uiState.value.isLoadingAllLiveStreams,
+                allLiveStreamsErrorMessage = if (isNewList) null else _uiState.value.allLiveStreamsErrorMessage
             )
         }
     }
@@ -426,7 +538,11 @@ class ActivationViewModel(
             isHomeActive = false,
             currentNavSection = AppNavSection.HOME,
             isLoadingLiveCategories = false,
-            loadingStreamCategoryIds = emptySet()
+            loadingStreamCategoryIds = emptySet(),
+            allLiveStreams = emptyList(),
+            hasLoadedAllLiveStreams = false,
+            isLoadingAllLiveStreams = false,
+            allLiveStreamsErrorMessage = null
         )
     }
 
@@ -507,6 +623,10 @@ class ActivationViewModel(
                     liveStreamsErrorMap = if (listChangedOrRemoved) emptyMap() else _uiState.value.liveStreamsErrorMap,
                     selectedStreamId = if (listChangedOrRemoved) null else _uiState.value.selectedStreamId,
                     channelSearchQuery = if (listChangedOrRemoved) "" else _uiState.value.channelSearchQuery,
+                    allLiveStreams = if (listChangedOrRemoved) emptyList() else _uiState.value.allLiveStreams,
+                    hasLoadedAllLiveStreams = if (listChangedOrRemoved) false else _uiState.value.hasLoadedAllLiveStreams,
+                    isLoadingAllLiveStreams = if (listChangedOrRemoved) false else _uiState.value.isLoadingAllLiveStreams,
+                    allLiveStreamsErrorMessage = if (listChangedOrRemoved) null else _uiState.value.allLiveStreamsErrorMessage,
                     networkErrorMessage = null,
                     listErrorMessage = checkResult.listErrorMessage
                 )
@@ -528,6 +648,10 @@ class ActivationViewModel(
                     liveStreamsErrorMap = emptyMap(),
                     selectedStreamId = null,
                     channelSearchQuery = "",
+                    allLiveStreams = emptyList(),
+                    hasLoadedAllLiveStreams = false,
+                    isLoadingAllLiveStreams = false,
+                    allLiveStreamsErrorMessage = null,
                     networkErrorMessage = checkResult.displayMessage,
                     listErrorMessage = null
                 )
