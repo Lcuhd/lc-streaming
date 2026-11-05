@@ -1,7 +1,9 @@
 package com.lcplayer.windows.player
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -40,7 +44,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -63,23 +74,25 @@ import uk.co.caprica.vlcj.player.component.EmbeddedMediaPlayerComponent
 /**
  * Componente isolado de reprodução de vídeo nativo no LC Player Windows.
  *
- * Diretrizes de Ciclo de Vida e Fallback Automático de Formato:
- * 1. REPRODUÇÃO INICIAL EM .M3U8 (HLS):
- *    - Todo canal inicia a tentativa de reprodução em .m3u8 por padrão.
- * 2. FALLBACK AUTOMÁTICO PARA .TS (MPEG-TS):
- *    - Caso ocorra erro de reprodução na tentativa inicial em .m3u8, tenta automaticamente o formato .ts.
- *    - No máximo UMA tentativa automática por canal. Se ambos os formatos falharem, exibe a mensagem de erro.
- * 3. DESACOPLAMENTO DE THREADS E SEGURANÇA:
- *    - Eventos nativos da LibVLC são despachados na Thread Principal do Compose via Coroutines (`Dispatchers.Main`).
- *    - Operações I/O e de parada de vídeo são executadas em `Dispatchers.IO` sem bloquear a UI.
- * 4. ISOLAMENTO ENTRE CANAIS E LIMPEZA:
- *    - Ignora callbacks de canais anteriores e reseta o controle de fallback ao trocar de canal.
- *    - O componente nativo é liberado (`release()`) estritamente quando o composable for desmontado da tela.
+ * Arquitetura e Diretrizes de Estabilidade:
+ * 1. SEPARAÇÃO FÍSICA DA BARRAS DE CONTROLE (FORA DO AWT CANVAS):
+ *    - O SwingPanel do VLCJ ocupa toda a área disponível no modo Fullscreen ou a região superior (weight 1f) no modo normal.
+ *    - A barra de controles (Play/Pause, Nome do Canal, Mute/Unmute e Botão de Tela Cheia) é exibida exclusivamente no modo normal (!isFullscreen) em uma Surface Compose separada de 48.dp.
+ * 2. ESTABILIDADE DE CONTAINER E ANULAÇÃO DE JANELAS ÓRFÃS:
+ *    - Mantém a mesma instância do `EmbeddedMediaPlayerComponent` no mesmo nó da árvore durante toda a sessão.
+ *    - Não move o `SwingPanel` entre containers diferentes, impedindo que o AWT recrie o handle nativo (HWND) ou abra janelas flutuantes desconectadas.
+ * 3. TELA CHEIA REAL (FULLSCREEN IMERSIVO):
+ *    - Em modo fullscreen, oculta completamente barras, bordas, arredondamentos e rodapés, deixando 100% da superfície para o vídeo nativo.
+ *    - Captura a tecla ESC (`Key.Escape`) via `focusRequester` e `onPreviewKeyEvent`.
+ * 4. FALLBACK AUTOMÁTICO PARA .TS:
+ *    - Tenta inicialmente em .m3u8; em caso de erro, comuta automaticamente para .ts antes de exibir falha.
  */
 @Composable
 fun ComposeVlcPlayer(
     streamId: String,
     channelName: String,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
     onResolvePlaybackUrl: suspend (streamId: String, extension: String) -> String?,
     modifier: Modifier = Modifier
 ) {
@@ -93,6 +106,16 @@ fun ComposeVlcPlayer(
     var isPlaying by remember { mutableStateOf(true) }
 
     val coroutineScope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+
+    // Garante foco do teclado para captura da tecla ESC no modo tela cheia
+    LaunchedEffect(isFullscreen) {
+        if (isFullscreen) {
+            try {
+                focusRequester.requestFocus()
+            } catch (_: Throwable) {}
+        }
+    }
 
     // Reseta o controle de formato e fallback automático ao trocar de canal
     LaunchedEffect(streamId) {
@@ -116,7 +139,7 @@ fun ComposeVlcPlayer(
         }
     }
 
-    // Instanciação segura do componente nativo SOMENTE quando a LibVLC for detectada com sucesso
+    // Instanciação segura e ESTÁVEL do componente nativo SOMENTE quando a LibVLC for detectada
     val playerComponent = remember(isLibVlcAvailable) {
         if (isLibVlcAvailable == true) {
             try {
@@ -255,54 +278,83 @@ fun ComposeVlcPlayer(
         }
     }
 
+    val containerShape = if (isFullscreen) RoundedCornerShape(0.dp) else RoundedCornerShape(14.dp)
+    val containerBorder = if (isFullscreen) BorderStroke(0.dp, Color.Transparent) else BorderStroke(1.dp, TvSurfaceVariant)
+
     Surface(
         modifier = modifier
-            .fillMaxWidth()
-            .height(280.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, TvSurfaceVariant, RoundedCornerShape(14.dp)),
+            .then(
+                if (isFullscreen) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .height(300.dp)
+                }
+            )
+            .clip(containerShape)
+            .border(containerBorder, containerShape)
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Escape && isFullscreen) {
+                    onToggleFullscreen()
+                    true
+                } else {
+                    false
+                }
+            },
         color = Color.Black,
-        shape = RoundedCornerShape(14.dp)
+        shape = containerShape
     ) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            val available = isLibVlcAvailable
+        val available = isLibVlcAvailable
+        Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
             when {
                 // Estado 1: LibVLC não encontrada no Windows
                 available == false -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = null,
-                            tint = TvSecondaryBlue,
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = "LibVLC (VLC 64-bit) não encontrada",
-                            color = TvTextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Para testar a reprodução nativa de vídeo, instale o VLC Media Player 64-bit no Windows.",
-                            color = TvTextSecondary,
-                            fontSize = 12.sp,
-                            textAlign = TextAlign.Center
-                        )
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Info,
+                                contentDescription = null,
+                                tint = TvSecondaryBlue,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "LibVLC (VLC 64-bit) não encontrada",
+                                color = TvTextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Para testar a reprodução nativa de vídeo, instale o VLC Media Player 64-bit no Windows.",
+                                color = TvTextSecondary,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
 
                 // Estado 2: Componente Swing e Player NATIVO ativo
                 available == true && playerComponent != null -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    // 1. ÁREA DE VÍDEO (SwingPanel com AWT Canvas em container isolado)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (isFullscreen) Modifier.fillMaxSize() else Modifier.weight(1f))
+                            .background(Color.Black),
+                        contentAlignment = Alignment.Center
+                    ) {
                         SwingPanel(
                             factory = {
                                 playerComponent
@@ -389,66 +441,85 @@ fun ComposeVlcPlayer(
                                 }
                             }
                         }
+                    }
 
-                        // Barra de Controles Rápidos de Áudio e Play/Pause no Rodapé
-                        if (!isLoading && errorMessage == null) {
-                            Box(
+                    // 2. BARRA DE CONTROLES SEPARADA FISICAMENTE DO CONTAINER DO VÍDEO (Exibida APENAS no modo normal / !isFullscreen)
+                    if (!isFullscreen) {
+                        Surface(
+                            color = TvCardBackground,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .border(1.dp, TvSurfaceVariant)
+                        ) {
+                            Row(
                                 modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .background(Color.Black.copy(alpha = 0.5f))
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .fillMaxSize()
+                                    .padding(horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(
-                                            onClick = {
-                                                val mp = playerComponent.mediaPlayer()
-                                                if (isPlaying) {
-                                                    mp.controls().pause()
-                                                    isPlaying = false
-                                                } else {
-                                                    mp.controls().play()
-                                                    isPlaying = true
-                                                }
-                                            },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isPlaying) Icons.Default.Tv else Icons.Default.PlayArrow,
-                                                contentDescription = "Play/Pause",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-
-                                        Spacer(modifier = Modifier.width(8.dp))
-
-                                        Text(
-                                            text = channelName,
-                                            color = Color.White,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            val mp = playerComponent.mediaPlayer()
+                                            if (isPlaying) {
+                                                mp.controls().pause()
+                                                isPlaying = false
+                                            } else {
+                                                mp.controls().play()
+                                                isPlaying = true
+                                            }
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPlaying) Icons.Default.Tv else Icons.Default.PlayArrow,
+                                            contentDescription = "Play/Pause",
+                                            tint = TvSecondaryBlue,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
 
+                                    Spacer(modifier = Modifier.width(8.dp))
+
+                                    Text(
+                                        text = channelName,
+                                        color = TvTextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(
                                         onClick = {
                                             val mp = playerComponent.mediaPlayer()
                                             isMuted = !isMuted
                                             mp.audio().setMute(isMuted)
                                         },
-                                        modifier = Modifier.size(28.dp)
+                                        modifier = Modifier.size(32.dp)
                                     ) {
                                         Icon(
                                             imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                                             contentDescription = "Mute",
-                                            tint = if (isMuted) StatusErrorText else Color.White,
-                                            modifier = Modifier.size(18.dp)
+                                            tint = if (isMuted) StatusErrorText else TvSecondaryBlue,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.width(6.dp))
+
+                                    // BOTÃO DE TELA CHEIA (FULLSCREEN REAL)
+                                    IconButton(
+                                        onClick = onToggleFullscreen,
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                            contentDescription = if (isFullscreen) "Sair da Tela Cheia (Esc)" else "Tela Cheia",
+                                            tint = TvSecondaryBlue,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }
@@ -459,11 +530,13 @@ fun ComposeVlcPlayer(
 
                 // Estado 3: Checando LibVLC
                 else -> {
-                    CircularProgressIndicator(
-                        color = TvSecondaryBlue,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(
+                            color = TvSecondaryBlue,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             }
         }

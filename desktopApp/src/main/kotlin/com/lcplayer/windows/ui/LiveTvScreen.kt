@@ -88,12 +88,15 @@ fun LiveTvScreen(
     onRefreshCategoryStreams: (String, String) -> Unit,
     onLoadAllLiveStreams: (Boolean) -> Unit,
     onResolvePlaybackUrl: suspend (String, String) -> String?,
+    onToggleFullscreen: () -> Unit,
     onReturnToLists: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showCredentialsModal by remember { mutableStateOf(false) }
     var selectedNavItem by remember { mutableStateOf(TvSideNavItem.LIVE) }
     var infoNoticeMessage by remember { mutableStateOf<String?>(null) }
+
+    val isFullscreen = uiState.isFullscreen
 
     val activeListSummary = uiState.listSummaries.firstOrNull { it.id == uiState.selectedListId }
     val selectedCategoryObj = uiState.liveCategories.firstOrNull { it.id == uiState.selectedLiveCategoryId }
@@ -178,215 +181,234 @@ fun LiveTvScreen(
                 )
             )
     ) {
-        // Brilho decorativo ambiente azul
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .size(450.dp)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color(0x180084FF), Color.Transparent)
-                    )
+        if (isFullscreen) {
+            // MODO TELA CHEIA REAL (FULLSCREEN): Expande o painel do player para ocupar 100% da janela sem reparenting AWT
+            ChannelDetailsPanel(
+                selectedCategory = channelCategoryObj,
+                selectedChannel = currentSelectedChannelObj,
+                isFullscreen = true,
+                onToggleFullscreen = onToggleFullscreen,
+                onResolvePlaybackUrl = onResolvePlaybackUrl,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            // MODO NORMAL: Layout de 3 colunas e menus
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Brilho decorativo ambiente azul
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(450.dp)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(Color(0x180084FF), Color.Transparent)
+                            )
+                        )
                 )
-        )
 
-        Row(modifier = Modifier.fillMaxSize()) {
-            // Menu Lateral Expansível da TV
-            TvSideNavRail(
-                selectedItem = selectedNavItem,
-                isRefreshing = uiState.isLoadingLiveCategories || uiState.isCheckingOnline,
-                onSelectItem = { item ->
-                    when (item) {
-                        TvSideNavItem.HOME -> {
-                            onOpenNavSection(AppNavSection.HOME)
-                        }
-                        TvSideNavItem.LIVE -> {
-                            selectedNavItem = TvSideNavItem.LIVE
-                        }
-                        TvSideNavItem.VOD -> {
-                            infoNoticeMessage = "Seção em breve: Filmes VOD"
-                        }
-                        TvSideNavItem.SERIES -> {
-                            infoNoticeMessage = "Seção em breve: Séries"
-                        }
-                        TvSideNavItem.REFRESH -> {
-                            if (!uiState.isLoadingLiveCategories) {
-                                onRefreshCategories()
+                Row(modifier = Modifier.fillMaxSize()) {
+                    // Menu Lateral Expansível da TV
+                    TvSideNavRail(
+                        selectedItem = selectedNavItem,
+                        isRefreshing = uiState.isLoadingLiveCategories || uiState.isCheckingOnline,
+                        onSelectItem = { item ->
+                            when (item) {
+                                TvSideNavItem.HOME -> {
+                                    onOpenNavSection(AppNavSection.HOME)
+                                }
+                                TvSideNavItem.LIVE -> {
+                                    selectedNavItem = TvSideNavItem.LIVE
+                                }
+                                TvSideNavItem.VOD -> {
+                                    infoNoticeMessage = "Seção em breve: Filmes VOD"
+                                }
+                                TvSideNavItem.SERIES -> {
+                                    infoNoticeMessage = "Seção em breve: Séries"
+                                }
+                                TvSideNavItem.REFRESH -> {
+                                    if (!uiState.isLoadingLiveCategories) {
+                                        onRefreshCategories()
+                                    }
+                                }
+                                TvSideNavItem.SETTINGS -> {
+                                    showCredentialsModal = true
+                                }
                             }
                         }
-                        TvSideNavItem.SETTINGS -> {
-                            showCredentialsModal = true
-                        }
-                    }
-                }
-            )
+                    )
 
-            // Área de Conteúdo Principal (Lado Direito)
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(start = 24.dp, top = 20.dp, end = 28.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                CompactCategoriesHeaderBar(
-                    listTitle = activeListSummary?.title ?: "LC Player",
-                    sourceName = activeListSummary?.sourceName ?: "Servidor",
-                    isConnected = uiState.isOnlineConfirmed,
-                    onReturnToLists = onReturnToLists,
-                    onShowDeviceCredentials = { showCredentialsModal = true }
-                )
-
-                // Mensagem Informativa Temporária
-                AnimatedVisibility(visible = infoNoticeMessage != null) {
-                    val msg = infoNoticeMessage ?: ""
-                    Surface(
-                        color = TvSurfaceVariant,
-                        shape = RoundedCornerShape(10.dp),
+                    // Área de Conteúdo Principal (Lado Direito)
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, TvSecondaryBlue.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(start = 24.dp, top = 20.dp, end = 28.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = null,
-                                tint = TvSecondaryBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = msg,
-                                color = TvTextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
+                        CompactCategoriesHeaderBar(
+                            listTitle = activeListSummary?.title ?: "LC Player",
+                            sourceName = activeListSummary?.sourceName ?: "Servidor",
+                            isConnected = uiState.isOnlineConfirmed,
+                            onReturnToLists = onReturnToLists,
+                            onShowDeviceCredentials = { showCredentialsModal = true }
+                        )
+
+                        // Mensagem Informativa Temporária
+                        AnimatedVisibility(visible = infoNoticeMessage != null) {
+                            val msg = infoNoticeMessage ?: ""
+                            Surface(
+                                color = TvSurfaceVariant,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, TvSecondaryBlue.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = TvSecondaryBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = msg,
+                                        color = TvTextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
                         }
-                    }
-                }
 
-                // FAIXA HORIZONTAL DE BUSCA GLOBAL (Acima dos 3 painéis)
-                GlobalSearchHeaderBar(
-                    searchQuery = uiState.channelSearchQuery,
-                    onUpdateSearchQuery = onUpdateChannelSearchQuery
-                )
+                        // FAIXA HORIZONTAL DE BUSCA GLOBAL (Acima dos 3 painéis)
+                        GlobalSearchHeaderBar(
+                            searchQuery = uiState.channelSearchQuery,
+                            onUpdateSearchQuery = onUpdateChannelSearchQuery
+                        )
 
-                // ESTRUTURA RESPONSIVA DE 3 PAINÉIS / COLUNAS WIDESCREEN
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                ) {
-                    val availableWidth = maxWidth
-
-                    if (availableWidth >= 1080.dp) {
-                        // Modo Widescreen Completo
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        // ESTRUTURA RESPONSIVA DE 3 PAINÉIS / COLUNAS WIDESCREEN
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
                         ) {
-                            CategoryListPanel(
-                                categories = uiState.liveCategories,
-                                selectedCategoryId = uiState.selectedLiveCategoryId,
-                                isLoading = uiState.isLoadingLiveCategories,
-                                errorMessage = uiState.liveCategoriesErrorMessage,
-                                onSelectCategory = onSelectCategory,
-                                onRefreshCategories = onRefreshCategories,
-                                modifier = Modifier
-                                    .width(250.dp)
-                                    .fillMaxHeight()
-                            )
+                            val availableWidth = maxWidth
 
-                            ChannelListPanel(
-                                selectedCategory = selectedCategoryObj,
-                                categoriesList = uiState.liveCategories,
-                                rawChannels = rawDisplayChannels,
-                                filteredChannels = filteredDisplayChannels,
-                                isLoading = if (isGlobalSearchActive) uiState.isLoadingAllLiveStreams else isCategoryLoading,
-                                errorMessage = if (isGlobalSearchActive) uiState.allLiveStreamsErrorMessage else selectedCategoryObj?.let { uiState.liveStreamsErrorMap[it.id] },
-                                isGlobalSearchActive = isGlobalSearchActive,
-                                hasLoadedAllLiveStreams = uiState.hasLoadedAllLiveStreams,
-                                selectedStreamId = uiState.selectedStreamId,
-                                searchQuery = uiState.channelSearchQuery,
-                                onSelectChannel = onSelectStreamChannel,
-                                onRetryStreams = {
-                                    if (isGlobalSearchActive) {
-                                        onLoadAllLiveStreams(true)
-                                    } else {
-                                        selectedCategoryObj?.let { cat ->
-                                            onRefreshCategoryStreams(cat.id, cat.name)
-                                        }
-                                    }
-                                },
-                                modifier = Modifier
-                                    .width(340.dp)
-                                    .fillMaxHeight()
-                            )
+                            if (availableWidth >= 1080.dp) {
+                                // Modo Widescreen Completo
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    CategoryListPanel(
+                                        categories = uiState.liveCategories,
+                                        selectedCategoryId = uiState.selectedLiveCategoryId,
+                                        isLoading = uiState.isLoadingLiveCategories,
+                                        errorMessage = uiState.liveCategoriesErrorMessage,
+                                        onSelectCategory = onSelectCategory,
+                                        onRefreshCategories = onRefreshCategories,
+                                        modifier = Modifier
+                                            .width(250.dp)
+                                            .fillMaxHeight()
+                                    )
 
-                            ChannelDetailsPanel(
-                                selectedCategory = channelCategoryObj,
-                                selectedChannel = currentSelectedChannelObj,
-                                onResolvePlaybackUrl = onResolvePlaybackUrl,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                            )
-                        }
-                    } else {
-                        // Modo Janela Compacta / Responsiva
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CategoryListPanel(
-                                categories = uiState.liveCategories,
-                                selectedCategoryId = uiState.selectedLiveCategoryId,
-                                isLoading = uiState.isLoadingLiveCategories,
-                                errorMessage = uiState.liveCategoriesErrorMessage,
-                                onSelectCategory = onSelectCategory,
-                                onRefreshCategories = onRefreshCategories,
-                                modifier = Modifier
-                                    .weight(0.28f)
-                                    .fillMaxHeight()
-                            )
+                                    ChannelListPanel(
+                                        selectedCategory = selectedCategoryObj,
+                                        categoriesList = uiState.liveCategories,
+                                        rawChannels = rawDisplayChannels,
+                                        filteredChannels = filteredDisplayChannels,
+                                        isLoading = if (isGlobalSearchActive) uiState.isLoadingAllLiveStreams else isCategoryLoading,
+                                        errorMessage = if (isGlobalSearchActive) uiState.allLiveStreamsErrorMessage else selectedCategoryObj?.let { uiState.liveStreamsErrorMap[it.id] },
+                                        isGlobalSearchActive = isGlobalSearchActive,
+                                        hasLoadedAllLiveStreams = uiState.hasLoadedAllLiveStreams,
+                                        selectedStreamId = uiState.selectedStreamId,
+                                        searchQuery = uiState.channelSearchQuery,
+                                        onSelectChannel = onSelectStreamChannel,
+                                        onRetryStreams = {
+                                            if (isGlobalSearchActive) {
+                                                onLoadAllLiveStreams(true)
+                                            } else {
+                                                selectedCategoryObj?.let { cat ->
+                                                    onRefreshCategoryStreams(cat.id, cat.name)
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .width(340.dp)
+                                            .fillMaxHeight()
+                                    )
 
-                            ChannelListPanel(
-                                selectedCategory = selectedCategoryObj,
-                                categoriesList = uiState.liveCategories,
-                                rawChannels = rawDisplayChannels,
-                                filteredChannels = filteredDisplayChannels,
-                                isLoading = if (isGlobalSearchActive) uiState.isLoadingAllLiveStreams else isCategoryLoading,
-                                errorMessage = if (isGlobalSearchActive) uiState.allLiveStreamsErrorMessage else selectedCategoryObj?.let { uiState.liveStreamsErrorMap[it.id] },
-                                isGlobalSearchActive = isGlobalSearchActive,
-                                hasLoadedAllLiveStreams = uiState.hasLoadedAllLiveStreams,
-                                selectedStreamId = uiState.selectedStreamId,
-                                searchQuery = uiState.channelSearchQuery,
-                                onSelectChannel = onSelectStreamChannel,
-                                onRetryStreams = {
-                                    if (isGlobalSearchActive) {
-                                        onLoadAllLiveStreams(true)
-                                    } else {
-                                        selectedCategoryObj?.let { cat ->
-                                            onRefreshCategoryStreams(cat.id, cat.name)
-                                        }
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(0.36f)
-                                    .fillMaxHeight()
-                            )
+                                    ChannelDetailsPanel(
+                                        selectedCategory = channelCategoryObj,
+                                        selectedChannel = currentSelectedChannelObj,
+                                        isFullscreen = false,
+                                        onToggleFullscreen = onToggleFullscreen,
+                                        onResolvePlaybackUrl = onResolvePlaybackUrl,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                    )
+                                }
+                            } else {
+                                // Modo Janela Compacta / Responsiva
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    CategoryListPanel(
+                                        categories = uiState.liveCategories,
+                                        selectedCategoryId = uiState.selectedLiveCategoryId,
+                                        isLoading = uiState.isLoadingLiveCategories,
+                                        errorMessage = uiState.liveCategoriesErrorMessage,
+                                        onSelectCategory = onSelectCategory,
+                                        onRefreshCategories = onRefreshCategories,
+                                        modifier = Modifier
+                                            .weight(0.28f)
+                                            .fillMaxHeight()
+                                    )
 
-                            ChannelDetailsPanel(
-                                selectedCategory = channelCategoryObj,
-                                selectedChannel = currentSelectedChannelObj,
-                                onResolvePlaybackUrl = onResolvePlaybackUrl,
-                                modifier = Modifier
-                                    .weight(0.36f)
-                                    .fillMaxHeight()
-                            )
+                                    ChannelListPanel(
+                                        selectedCategory = selectedCategoryObj,
+                                        categoriesList = uiState.liveCategories,
+                                        rawChannels = rawDisplayChannels,
+                                        filteredChannels = filteredDisplayChannels,
+                                        isLoading = if (isGlobalSearchActive) uiState.isLoadingAllLiveStreams else isCategoryLoading,
+                                        errorMessage = if (isGlobalSearchActive) uiState.allLiveStreamsErrorMessage else selectedCategoryObj?.let { uiState.liveStreamsErrorMap[it.id] },
+                                        isGlobalSearchActive = isGlobalSearchActive,
+                                        hasLoadedAllLiveStreams = uiState.hasLoadedAllLiveStreams,
+                                        selectedStreamId = uiState.selectedStreamId,
+                                        searchQuery = uiState.channelSearchQuery,
+                                        onSelectChannel = onSelectStreamChannel,
+                                        onRetryStreams = {
+                                            if (isGlobalSearchActive) {
+                                                onLoadAllLiveStreams(true)
+                                            } else {
+                                                selectedCategoryObj?.let { cat ->
+                                                    onRefreshCategoryStreams(cat.id, cat.name)
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(0.36f)
+                                            .fillMaxHeight()
+                                    )
+
+                                    ChannelDetailsPanel(
+                                        selectedCategory = channelCategoryObj,
+                                        selectedChannel = currentSelectedChannelObj,
+                                        isFullscreen = false,
+                                        onToggleFullscreen = onToggleFullscreen,
+                                        onResolvePlaybackUrl = onResolvePlaybackUrl,
+                                        modifier = Modifier
+                                            .weight(0.36f)
+                                            .fillMaxHeight()
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -984,103 +1006,120 @@ private fun ChannelListPanel(
 private fun ChannelDetailsPanel(
     selectedCategory: XtreamCategorySummary?,
     selectedChannel: LiveStreamChannelSummary?,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
     onResolvePlaybackUrl: suspend (streamId: String, extension: String) -> String?,
     modifier: Modifier = Modifier
 ) {
     Surface(
         modifier = modifier,
-        color = TvCardBackground,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, TvSurfaceVariant)
+        color = if (isFullscreen) Color.Black else TvCardBackground,
+        shape = if (isFullscreen) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp),
+        border = if (isFullscreen) BorderStroke(0.dp, Color.Transparent) else BorderStroke(1.dp, TvSurfaceVariant)
     ) {
         if (selectedChannel != null) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    // Banner / Insígnia do Canal Selecionado
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(TvPrimaryBlue.copy(alpha = 0.25f))
-                                .border(1.dp, TvFocusBorder, RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center
+            if (isFullscreen) {
+                // MODO FULLSCREEN REAL: O Player de vídeo ocupa 100% da área do painel sem reparenting AWT
+                ComposeVlcPlayer(
+                    streamId = selectedChannel.streamId,
+                    channelName = selectedChannel.name,
+                    isFullscreen = true,
+                    onToggleFullscreen = onToggleFullscreen,
+                    onResolvePlaybackUrl = onResolvePlaybackUrl,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                // MODO PAINEL NORMAL (3 Colunas)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        // Banner / Insígnia do Canal Selecionado
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.LiveTv,
-                                contentDescription = selectedChannel.name,
-                                tint = TvSecondaryBlue,
-                                modifier = Modifier.size(36.dp)
-                            )
-                        }
-
-                        Column {
-                            Text(
-                                text = selectedChannel.name,
-                                color = TvTextPrimary,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(TvPrimaryBlue.copy(alpha = 0.25f))
+                                    .border(1.dp, TvFocusBorder, RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Surface(
-                                    color = TvSurfaceVariant,
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Canal #${selectedChannel.num ?: "—"}",
-                                        color = TvSecondaryBlue,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.LiveTv,
+                                    contentDescription = selectedChannel.name,
+                                    tint = TvSecondaryBlue,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
 
-                                Surface(
-                                    color = TvSurfaceVariant,
-                                    shape = RoundedCornerShape(6.dp)
+                            Column {
+                                Text(
+                                    text = selectedChannel.name,
+                                    color = TvTextPrimary,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = selectedCategory?.name ?: "TV Ao Vivo",
-                                        color = TvTextSecondary,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
+                                    Surface(
+                                        color = TvSurfaceVariant,
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Canal #${selectedChannel.num ?: "—"}",
+                                            color = TvSecondaryBlue,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+
+                                    Surface(
+                                        color = TvSurfaceVariant,
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = selectedCategory?.name ?: "TV Ao Vivo",
+                                            color = TvTextSecondary,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
+
+                        // PLAYER NATIVO DE VÍDEO
+                        ComposeVlcPlayer(
+                            streamId = selectedChannel.streamId,
+                            channelName = selectedChannel.name,
+                            isFullscreen = false,
+                            onToggleFullscreen = onToggleFullscreen,
+                            onResolvePlaybackUrl = onResolvePlaybackUrl,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
-                    // PLAYER NATIVO DE VÍDEO (Etapa 7.2B)
-                    ComposeVlcPlayer(
-                        streamId = selectedChannel.streamId,
-                        channelName = selectedChannel.name,
-                        onResolvePlaybackUrl = onResolvePlaybackUrl,
-                        modifier = Modifier.fillMaxWidth()
+                    // Rodapé de Confirmação de Seleção
+                    Text(
+                        text = "● Reprodução de TV ao vivo no LC Player Windows",
+                        color = TvTextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
-
-                // Rodapé de Confirmação de Seleção
-                Text(
-                    text = "● Reprodução de TV ao vivo no LC Player Windows",
-                    color = TvTextMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
             }
         } else {
             // Estado quando nenhum canal estiver selecionado

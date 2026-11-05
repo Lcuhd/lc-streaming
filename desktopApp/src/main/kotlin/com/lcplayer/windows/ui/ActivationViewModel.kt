@@ -51,6 +51,8 @@ data class ActivationUiState(
     val hasLoadedAllLiveStreams: Boolean = false,
     val isLoadingAllLiveStreams: Boolean = false,
     val allLiveStreamsErrorMessage: String? = null,
+    // --- Estado de Tela Cheia Real (Etapa 7.2C) ---
+    val isFullscreen: Boolean = false,
     // -----------------------------------------------------------------
     val isLoadingLocal: Boolean = false,
     val isCheckingOnline: Boolean = false,
@@ -147,7 +149,8 @@ class ActivationViewModel(
             currentNavSection = section,
             isLoadingLiveCategories = if (section != AppNavSection.LIVE_TV) false else _uiState.value.isLoadingLiveCategories,
             loadingStreamCategoryIds = if (leavingLiveTv) emptySet() else _uiState.value.loadingStreamCategoryIds,
-            isLoadingAllLiveStreams = if (leavingLiveTv) false else _uiState.value.isLoadingAllLiveStreams
+            isLoadingAllLiveStreams = if (leavingLiveTv) false else _uiState.value.isLoadingAllLiveStreams,
+            isFullscreen = if (leavingLiveTv) false else _uiState.value.isFullscreen
         )
 
         if (section == AppNavSection.LIVE_TV) {
@@ -155,6 +158,17 @@ class ActivationViewModel(
                 loadLiveCategoriesForSelectedList(forceRefresh = false)
             }
         }
+    }
+
+    /**
+     * Alterna o estado de tela cheia real (Fullscreen) do aplicativo.
+     */
+    fun toggleFullscreen() {
+        _uiState.value = _uiState.value.copy(isFullscreen = !_uiState.value.isFullscreen)
+    }
+
+    fun setFullscreen(enabled: Boolean) {
+        _uiState.value = _uiState.value.copy(isFullscreen = enabled)
     }
 
     /**
@@ -543,7 +557,8 @@ class ActivationViewModel(
                 allLiveStreams = if (isNewList) emptyList() else _uiState.value.allLiveStreams,
                 hasLoadedAllLiveStreams = if (isNewList) false else _uiState.value.hasLoadedAllLiveStreams,
                 isLoadingAllLiveStreams = if (isNewList) false else _uiState.value.isLoadingAllLiveStreams,
-                allLiveStreamsErrorMessage = if (isNewList) null else _uiState.value.allLiveStreamsErrorMessage
+                allLiveStreamsErrorMessage = if (isNewList) null else _uiState.value.allLiveStreamsErrorMessage,
+                isFullscreen = false
             )
         }
     }
@@ -572,7 +587,8 @@ class ActivationViewModel(
             allLiveStreams = emptyList(),
             hasLoadedAllLiveStreams = false,
             isLoadingAllLiveStreams = false,
-            allLiveStreamsErrorMessage = null
+            allLiveStreamsErrorMessage = null,
+            isFullscreen = false
         )
     }
 
@@ -658,7 +674,8 @@ class ActivationViewModel(
                     isLoadingAllLiveStreams = if (listChangedOrRemoved) false else _uiState.value.isLoadingAllLiveStreams,
                     allLiveStreamsErrorMessage = if (listChangedOrRemoved) null else _uiState.value.allLiveStreamsErrorMessage,
                     networkErrorMessage = null,
-                    listErrorMessage = checkResult.listErrorMessage
+                    listErrorMessage = checkResult.listErrorMessage,
+                    isFullscreen = if (listChangedOrRemoved) false else _uiState.value.isFullscreen
                 )
             }
             is DeviceCheckResult.Error -> {
@@ -683,7 +700,8 @@ class ActivationViewModel(
                     isLoadingAllLiveStreams = false,
                     allLiveStreamsErrorMessage = null,
                     networkErrorMessage = checkResult.displayMessage,
-                    listErrorMessage = null
+                    listErrorMessage = null,
+                    isFullscreen = false
                 )
             }
         }
