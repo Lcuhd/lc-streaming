@@ -63,18 +63,18 @@ import uk.co.caprica.vlcj.player.component.EmbeddedMediaPlayerComponent
 /**
  * Componente isolado de reprodução de vídeo nativo no LC Player Windows.
  *
- * Diretrizes e Restrições de Ciclo de Vida:
- * 1. DETECÇÃO NATIVA DA LIBVLC ANTES DA INSTANCIAÇÃO:
- *    - Executa a descoberta da LibVLC 64-bit no Windows antes de instanciar o componente nativo.
- *    - Se a LibVLC estiver ausente ou falhar, cancela o carregamento e apresenta um erro claro sem spinner infinito.
- * 2. REUTILIZAÇÃO DO COMPONENTE NATIVO:
- *    - O EmbeddedMediaPlayerComponent é instanciado uma única vez e mantido durante trocas de canal.
- *    - É liberado (`release()`) estritamente quando o composable for descartado na saída da tela.
- * 3. DESACOPLAMENTO E SEGURANÇA DE THREADS:
- *    - Chamadas de eventos nativos da LibVLC são redirecionadas para a Thread Principal do Compose via Coroutines (`Dispatchers.Main`).
- *    - Operações I/O e de parada de vídeo nativo são executadas em `Dispatchers.IO` sem bloquear a UI.
- * 4. NENHUMA EXPOSIÇÃO DE CREDENCIAIS:
- *    - Resolução privada de URLs sem expor segredos na UI ou logs.
+ * Diretrizes de Ciclo de Vida e Fallback Automático de Formato:
+ * 1. REPRODUÇÃO INICIAL EM .M3U8 (HLS):
+ *    - Todo canal inicia a tentativa de reprodução em .m3u8 por padrão.
+ * 2. FALLBACK AUTOMÁTICO PARA .TS (MPEG-TS):
+ *    - Caso ocorra erro de reprodução na tentativa inicial em .m3u8, tenta automaticamente o formato .ts.
+ *    - No máximo UMA tentativa automática por canal. Se ambos os formatos falharem, exibe a mensagem de erro.
+ * 3. DESACOPLAMENTO DE THREADS E SEGURANÇA:
+ *    - Eventos nativos da LibVLC são despachados na Thread Principal do Compose via Coroutines (`Dispatchers.Main`).
+ *    - Operações I/O e de parada de vídeo são executadas em `Dispatchers.IO` sem bloquear a UI.
+ * 4. ISOLAMENTO ENTRE CANAIS E LIMPEZA:
+ *    - Ignora callbacks de canais anteriores e reseta o controle de fallback ao trocar de canal.
+ *    - O componente nativo é liberado (`release()`) estritamente quando o composable for desmontado da tela.
  */
 @Composable
 fun ComposeVlcPlayer(
@@ -87,11 +87,18 @@ fun ComposeVlcPlayer(
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var activeFormatExtension by remember { mutableStateOf("m3u8") }
+    var hasAttemptedTsFallback by remember { mutableStateOf(false) }
     var retryTrigger by remember { mutableStateOf(0) }
     var isMuted by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(true) }
 
     val coroutineScope = rememberCoroutineScope()
+
+    // Reseta o controle de formato e fallback automático ao trocar de canal
+    LaunchedEffect(streamId) {
+        activeFormatExtension = "m3u8"
+        hasAttemptedTsFallback = false
+    }
 
     // Detecção prévia da LibVLC 64-bit no sistema antes da instanciação nativa
     LaunchedEffect(Unit) {
@@ -122,32 +129,49 @@ fun ComposeVlcPlayer(
         }
     }
 
-    // Registro e remoção determinística do ouvinte de eventos da LibVLC
-    DisposableEffect(playerComponent) {
+    // Registro e remoção determinística do ouvinte de eventos da LibVLC com Fallback Automático
+    DisposableEffect(playerComponent, streamId) {
         val comp = playerComponent
         if (comp != null) {
             val mediaPlayer = comp.mediaPlayer()
+            val boundStreamId = streamId
+
             val eventListener = object : MediaPlayerEventAdapter() {
                 override fun playing(mediaPlayer: MediaPlayer?) {
                     coroutineScope.launch(Dispatchers.Main) {
-                        isLoading = false
-                        errorMessage = null
-                        isPlaying = true
+                        if (streamId == boundStreamId) {
+                            isLoading = false
+                            errorMessage = null
+                            isPlaying = true
+                        }
                     }
                 }
 
                 override fun error(mediaPlayer: MediaPlayer?) {
                     coroutineScope.launch(Dispatchers.Main) {
-                        isLoading = false
-                        errorMessage = "Não foi possível conectar ao fluxo de vídeo do canal."
-                        isPlaying = false
+                        if (streamId == boundStreamId) {
+                            if (!hasAttemptedTsFallback && activeFormatExtension == "m3u8") {
+                                // FALLBACK AUTOMÁTICO PARA MPEG-TS (.ts)
+                                hasAttemptedTsFallback = true
+                                activeFormatExtension = "ts"
+                                isLoading = true
+                                errorMessage = null
+                            } else {
+                                // Ambos os formatos (.m3u8 e .ts) falharam
+                                isLoading = false
+                                errorMessage = "Não foi possível conectar ao fluxo de vídeo do canal."
+                                isPlaying = false
+                            }
+                        }
                     }
                 }
 
                 override fun buffering(mediaPlayer: MediaPlayer?, newCache: Float) {
                     if (newCache >= 100f) {
                         coroutineScope.launch(Dispatchers.Main) {
-                            isLoading = false
+                            if (streamId == boundStreamId) {
+                                isLoading = false
+                            }
                         }
                     }
                 }
@@ -180,7 +204,7 @@ fun ComposeVlcPlayer(
                         mediaPlayer.controls().stop()
                     }
 
-                    // Resolução segura da URL
+                    // Resolve a URL de reprodução direta no formato ativo sem expor credenciais
                     val url = onResolvePlaybackUrl(streamId, activeFormatExtension)
 
                     if (!url.isNullOrBlank()) {
@@ -189,14 +213,25 @@ fun ComposeVlcPlayer(
                         mediaPlayer.media().play(url)
                     } else {
                         withContext(Dispatchers.Main) {
-                            isLoading = false
-                            errorMessage = "URL de streaming indisponível ou credenciais da lista inválidas."
+                            if (!hasAttemptedTsFallback && activeFormatExtension == "m3u8") {
+                                // Tenta o formato .ts caso a resolução .m3u8 retorne nula
+                                hasAttemptedTsFallback = true
+                                activeFormatExtension = "ts"
+                            } else {
+                                isLoading = false
+                                errorMessage = "URL de streaming indisponível ou credenciais da lista inválidas."
+                            }
                         }
                     }
                 } catch (_: Throwable) {
                     withContext(Dispatchers.Main) {
-                        isLoading = false
-                        errorMessage = "Falha ao iniciar o reprodutor de vídeo."
+                        if (!hasAttemptedTsFallback && activeFormatExtension == "m3u8") {
+                            hasAttemptedTsFallback = true
+                            activeFormatExtension = "ts"
+                        } else {
+                            isLoading = false
+                            errorMessage = "Falha ao iniciar o reprodutor de vídeo."
+                        }
                     }
                 }
             }
@@ -330,7 +365,7 @@ fun ComposeVlcPlayer(
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         OutlinedButton(
                                             onClick = {
-                                                // Tenta o formato alternativo (.ts se estava em .m3u8 ou vice-versa)
+                                                // Alternância manual de formato (.ts x .m3u8)
                                                 activeFormatExtension = if (activeFormatExtension == "m3u8") "ts" else "m3u8"
                                             },
                                             colors = ButtonDefaults.outlinedButtonColors(contentColor = TvSecondaryBlue)
