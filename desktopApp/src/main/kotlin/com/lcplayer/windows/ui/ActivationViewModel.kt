@@ -446,6 +446,15 @@ class ActivationViewModel(
     }
 
     /**
+     * Resolve a URL de reprodução direta de streaming para o canal e extensão especificados.
+     * Reutiliza as credenciais mantidas em memória sem expô-las no estado público da UI.
+     */
+    suspend fun resolveLiveStreamPlaybackUrl(streamId: String, extension: String = "m3u8"): String? {
+        val listId = _uiState.value.selectedListId ?: return null
+        return repository.getLiveStreamPlaybackUrl(listId, streamId, extension)
+    }
+
+    /**
      * Seleciona uma categoria de TV ao vivo e carrega seus canais sob demanda.
      * Atualiza o selectedStreamId para o primeiro canal da nova categoria (se já disponível em cache).
      */

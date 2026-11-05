@@ -16,6 +16,8 @@ dependencies {
   implementation(compose.materialIconsExtended)
   implementation("org.json:json:20240303")
   implementation("com.squareup.okhttp3:okhttp:4.12.0")
+  implementation("uk.co.caprica:vlcj:4.12.1")
+  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.1")
 
   testImplementation(kotlin("test"))
   testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")

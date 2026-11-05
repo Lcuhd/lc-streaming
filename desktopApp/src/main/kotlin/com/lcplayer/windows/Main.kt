@@ -53,7 +53,8 @@ fun main() = application {
                 onSelectStreamChannel = { streamId -> viewModel.selectStreamChannel(streamId) },
                 onUpdateChannelSearchQuery = { query -> viewModel.updateChannelSearchQuery(query) },
                 onRefreshCategoryStreams = { catId, catName -> viewModel.loadLiveStreamsForCategory(catId, catName, forceRefresh = true) },
-                onLoadAllLiveStreams = { forceRefresh -> viewModel.loadAllLiveStreamsForSelectedList(forceRefresh) }
+                onLoadAllLiveStreams = { forceRefresh -> viewModel.loadAllLiveStreamsForSelectedList(forceRefresh) },
+                onResolvePlaybackUrl = { streamId, ext -> viewModel.resolveLiveStreamPlaybackUrl(streamId, ext) }
             )
         }
     }
@@ -73,7 +74,8 @@ private fun MainAppContent(
     onSelectStreamChannel: (String) -> Unit,
     onUpdateChannelSearchQuery: (String) -> Unit,
     onRefreshCategoryStreams: (String, String) -> Unit,
-    onLoadAllLiveStreams: (Boolean) -> Unit
+    onLoadAllLiveStreams: (Boolean) -> Unit,
+    onResolvePlaybackUrl: suspend (String, String) -> String?
 ) {
     // Permite entrada na navegação quando o dispositivo for ativado online (ACTIVE)
     val isDeviceActiveOnline = uiState.isOnlineConfirmed &&
@@ -92,6 +94,7 @@ private fun MainAppContent(
                         onUpdateChannelSearchQuery = onUpdateChannelSearchQuery,
                         onRefreshCategoryStreams = onRefreshCategoryStreams,
                         onLoadAllLiveStreams = onLoadAllLiveStreams,
+                        onResolvePlaybackUrl = onResolvePlaybackUrl,
                         onReturnToLists = onReturnToListsFromHome
                     )
                 }

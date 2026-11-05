@@ -28,14 +28,12 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.TvOff
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -65,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lcplayer.windows.model.LiveStreamChannelSummary
 import com.lcplayer.windows.model.XtreamCategorySummary
+import com.lcplayer.windows.player.ComposeVlcPlayer
 import com.lcplayer.windows.ui.theme.StatusErrorText
 import com.lcplayer.windows.ui.theme.TvBackground
 import com.lcplayer.windows.ui.theme.TvCardBackground
@@ -88,6 +87,7 @@ fun LiveTvScreen(
     onUpdateChannelSearchQuery: (String) -> Unit,
     onRefreshCategoryStreams: (String, String) -> Unit,
     onLoadAllLiveStreams: (Boolean) -> Unit,
+    onResolvePlaybackUrl: suspend (String, String) -> String?,
     onReturnToLists: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -329,6 +329,7 @@ fun LiveTvScreen(
                             ChannelDetailsPanel(
                                 selectedCategory = channelCategoryObj,
                                 selectedChannel = currentSelectedChannelObj,
+                                onResolvePlaybackUrl = onResolvePlaybackUrl,
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
@@ -381,6 +382,7 @@ fun LiveTvScreen(
                             ChannelDetailsPanel(
                                 selectedCategory = channelCategoryObj,
                                 selectedChannel = currentSelectedChannelObj,
+                                onResolvePlaybackUrl = onResolvePlaybackUrl,
                                 modifier = Modifier
                                     .weight(0.36f)
                                     .fillMaxHeight()
@@ -976,12 +978,13 @@ private fun ChannelListPanel(
 }
 
 /**
- * PAINEL 3: Área Reservada para Detalhes e Futuro Player Nativo (Etapa 7)
+ * PAINEL 3: Área para Detalhes e Player Nativo de TV Ao Vivo (Etapa 7)
  */
 @Composable
 private fun ChannelDetailsPanel(
     selectedCategory: XtreamCategorySummary?,
     selectedChannel: LiveStreamChannelSummary?,
+    onResolvePlaybackUrl: suspend (streamId: String, extension: String) -> String?,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -1062,45 +1065,18 @@ private fun ChannelDetailsPanel(
                         }
                     }
 
-                    // Cartão Informativo Reservado para a Etapa 7 (Player Nativo de Vídeo)
-                    Surface(
-                        color = TvSurface,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, TvPrimaryBlue.copy(alpha = 0.4f)),
+                    // PLAYER NATIVO DE VÍDEO (Etapa 7.2B)
+                    ComposeVlcPlayer(
+                        streamId = selectedChannel.streamId,
+                        channelName = selectedChannel.name,
+                        onResolvePlaybackUrl = onResolvePlaybackUrl,
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayCircle,
-                                contentDescription = "Reprodução de Vídeo",
-                                tint = TvSecondaryBlue,
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "Área Reservada para Reprodução de Vídeo",
-                                    color = TvTextPrimary,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "O player nativo em alta definição do Windows será conectado nesta área na Etapa 7.",
-                                    color = TvTextSecondary,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-                    }
+                    )
                 }
 
                 // Rodapé de Confirmação de Seleção
                 Text(
-                    text = "● Canal selecionado no LC Player Windows",
+                    text = "● Reprodução de TV ao vivo no LC Player Windows",
                     color = TvTextMuted,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
@@ -1130,7 +1106,7 @@ private fun ChannelDetailsPanel(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Selecione um canal na lista ao lado para visualizar os detalhes.",
+                        text = "Selecione um canal na lista ao lado para iniciar a reprodução.",
                         color = TvTextSecondary,
                         fontSize = 12.sp,
                         textAlign = TextAlign.Center
