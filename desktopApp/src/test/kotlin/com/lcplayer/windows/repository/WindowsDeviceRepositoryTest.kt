@@ -6,6 +6,7 @@ import com.lcplayer.windows.model.DeviceListModel
 import com.lcplayer.windows.model.ListStatus
 import com.lcplayer.windows.model.LiveCategoriesResult
 import com.lcplayer.windows.model.LiveStreamsResult
+import com.lcplayer.windows.model.ShortEpgFetchResult
 import com.lcplayer.windows.network.WindowsLcAdminApiClient
 import com.lcplayer.windows.network.WindowsLcAdminListsResponse
 import com.lcplayer.windows.network.XtreamLiveClient
@@ -50,7 +51,7 @@ class WindowsDeviceRepositoryTest {
         identityStorage = WindowsIdentityStorage(tempDir)
         apiClient = WindowsLcAdminApiClient(baseUrl = baseUrl)
         xtreamClient = XtreamLiveClient()
-        repository = WindowsDeviceRepository(identityStorage, apiClient, xtreamClient, Dispatchers.Unconfined)
+        repository = WindowsDeviceRepository(identityStorage, apiClient, xtreamClient, ioDispatcher = Dispatchers.Unconfined)
     }
 
     @AfterTest
@@ -851,5 +852,108 @@ class WindowsDeviceRepositoryTest {
 
         // 4. A lista revogada '101' foi limpa e não gera URL de playback
         assertNull(repository.getLiveStreamPlaybackUrl("101", "7001", "m3u8"))
+    }
+
+    // --- TESTES DA ETAPA 8.2: REPOSITÓRIO EPG ---
+
+    @Test
+    fun testFetchShortEpgForChannelSuccess() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista EPG Test",
+              "dns": "$serverUrl",
+              "username": "usr_epg",
+              "password": "pwd_epg",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        val epgResponseJson = """
+        {
+          "epg_listings": [
+            {
+              "id": "100",
+              "title": "Telejornal Matutino",
+              "start_timestamp": 1700000000,
+              "stop_timestamp": 1700003600
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(epgResponseJson)
+        )
+
+        val epgResult = repository.fetchShortEpgForChannel("101", "9001")
+
+        assertTrue(epgResult is ShortEpgFetchResult.Success)
+        assertEquals("9001", epgResult.streamId)
+        assertNotNull(epgResult.currentProgram)
+        assertEquals("Telejornal Matutino", epgResult.currentProgram.title)
+    }
+
+    @Test
+    fun testFetchShortEpgForChannelRevokedListReturnsError() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista 101",
+              "dns": "$serverUrl",
+              "username": "usr101",
+              "password": "pwd101",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        // Passar ID de lista inexistente retorna erro
+        val resultInvalid = repository.fetchShortEpgForChannel("invalid_list_999", "9001")
+        assertTrue(resultInvalid is ShortEpgFetchResult.Error)
+        assertEquals("Lista selecionada não encontrada ou não autorizada", resultInvalid.message)
     }
 }

@@ -75,7 +75,7 @@ class WindowsIdentityStorage(
     /**
      * Atualiza o status de ativação da identidade existente.
      */
-    fun updateStatus(status: ActivationStatus, lastCheckedAt: Long): DeviceCredentials {
+    fun updateStatus(status: ActivationStatus, lastCheckedAt: Long = System.currentTimeMillis()): DeviceCredentials {
         ensureStorageDirectoryExists()
 
         return executeWithFileLock {

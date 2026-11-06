@@ -4,6 +4,7 @@ import com.lcplayer.windows.identity.WindowsIdentityStorage
 import com.lcplayer.windows.model.ActivationStatus
 import com.lcplayer.windows.network.WindowsLcAdminApiClient
 import com.lcplayer.windows.repository.WindowsDeviceRepository
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -1884,6 +1885,131 @@ class ActivationViewModelTest {
                 assertTrue(stateAfter.liveStreamsMap.isEmpty(), "A resposta obsoleta retida NÃO deve reaparecer no cache")
                 assertNull(stateAfter.selectedStreamId)
             }
+        }
+    }
+
+    // --- TESTES DA ETAPA 8.2/8.3: INTEGRAÇÃO DE EPG NO VIEWMODEL ---
+
+    @Test
+    fun testLoadEpgForSelectedChannelPopulatesUiState() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "10", "category_name": "Gerais"}]""")
+            )
+            viewModel.openNavSection(AppNavSection.LIVE_TV)
+
+            // Popula os canais globais
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"stream_id": "1001", "name": "Globo HD", "category_id": "10"}]""")
+            )
+            viewModel.loadAllLiveStreamsForSelectedList()
+
+            // Enfileira a resposta do EPG ANTES de selecionar o canal
+            val epgResponseJson = """
+            {
+              "epg_listings": [
+                {
+                  "id": "55",
+                  "title": "Jornal da Noite",
+                  "description": "Noticiário ao vivo",
+                  "start_timestamp": 1700000000,
+                  "stop_timestamp": 1700003600,
+                  "now_playing": 1
+                }
+              ]
+            }
+            """.trimIndent()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(epgResponseJson)
+            )
+
+            // A seleção do canal dispara a consulta de EPG para o streamId '1001'
+            viewModel.selectStreamChannel("1001")
+
+            val epgState = viewModel.uiState.value.channelEpgStates["1001"]
+            assertNotNull(epgState)
+            assertTrue(epgState.hasEpg)
+            assertNotNull(epgState.currentProgram)
+            assertEquals("Jornal da Noite", epgState.currentProgram?.title)
+            assertEquals("Noticiário ao vivo", epgState.currentProgram?.description)
+        }
+    }
+
+    @Test
+    fun testLoadEpgForSelectedChannelUsesInMemoryCache() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "10", "category_name": "Gerais"}]""")
+            )
+            viewModel.openNavSection(AppNavSection.LIVE_TV)
+
+            // Mocks de canais globais
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"stream_id": "1001", "name": "Globo HD", "category_id": "10"}]""")
+            )
+
+            viewModel.loadAllLiveStreamsForSelectedList()
+
+            // Enfileira resposta do EPG para a 1ª chamada
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"epg_listings": [{"id": "1", "title": "Programa A"}]}""")
+            )
+
+            viewModel.selectStreamChannel("1001")
+            val reqCountAfterFirst = mockWebServer.requestCount
+
+            // Segunda chamada de EPG para o mesmo streamId dentro de 15 min deve utilizar o cache em memória sem nova requisição HTTP
+            viewModel.loadEpgForSelectedChannel("1001")
+            assertEquals(reqCountAfterFirst, mockWebServer.requestCount, "A segunda chamada de EPG deve utilizar o cache em memória")
         }
     }
 }

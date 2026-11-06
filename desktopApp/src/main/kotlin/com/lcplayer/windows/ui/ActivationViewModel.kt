@@ -8,12 +8,15 @@ import com.lcplayer.windows.model.DeviceListSummary
 import com.lcplayer.windows.model.LiveCategoriesResult
 import com.lcplayer.windows.model.LiveStreamChannelSummary
 import com.lcplayer.windows.model.LiveStreamsResult
+import com.lcplayer.windows.model.ShortEpgFetchResult
+import com.lcplayer.windows.model.ShortEpgState
 import com.lcplayer.windows.model.XtreamCategorySummary
 import com.lcplayer.windows.repository.DeviceCheckResult
 import com.lcplayer.windows.repository.WindowsDeviceRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,6 +54,8 @@ data class ActivationUiState(
     val hasLoadedAllLiveStreams: Boolean = false,
     val isLoadingAllLiveStreams: Boolean = false,
     val allLiveStreamsErrorMessage: String? = null,
+    // --- Mapeamento de EPG curto por stream_id (Etapa 8.2 / 8.3) ---
+    val channelEpgStates: Map<String, ShortEpgState> = emptyMap(),
     // --- Estado de Tela Cheia Real (Etapa 7.2C) ---
     val isFullscreen: Boolean = false,
     // -----------------------------------------------------------------
@@ -70,6 +75,10 @@ class ActivationViewModel(
 
     private val _uiState = MutableStateFlow(ActivationUiState())
     val uiState: StateFlow<ActivationUiState> = _uiState.asStateFlow()
+
+    // Cache em memória de EPG por streamId (válido por 15 minutos)
+    private val epgCache = ConcurrentHashMap<String, Pair<Long, ShortEpgState>>()
+    private var epgFetchJob: Job? = null
 
     // Contador atômico de geração de requisições para categorias
     private val liveCategoriesRequestId = AtomicLong(0L)
@@ -143,6 +152,7 @@ class ActivationViewModel(
         if (leavingLiveTv) {
             liveCategoriesRequestId.incrementAndGet()
             invalidateAllStreamsRequests()
+            epgFetchJob?.cancel()
         }
 
         _uiState.value = _uiState.value.copy(
@@ -208,6 +218,8 @@ class ActivationViewModel(
 
         if (forceRefresh) {
             invalidateAllStreamsRequests()
+            epgCache.clear()
+            epgFetchJob?.cancel()
         }
 
         _uiState.value = _uiState.value.copy(
@@ -220,13 +232,13 @@ class ActivationViewModel(
             allLiveStreams = if (forceRefresh) emptyList() else currentState.allLiveStreams,
             hasLoadedAllLiveStreams = if (forceRefresh) false else currentState.hasLoadedAllLiveStreams,
             isLoadingAllLiveStreams = if (forceRefresh) false else currentState.isLoadingAllLiveStreams,
-            allLiveStreamsErrorMessage = if (forceRefresh) null else currentState.allLiveStreamsErrorMessage
+            allLiveStreamsErrorMessage = if (forceRefresh) null else currentState.allLiveStreamsErrorMessage,
+            channelEpgStates = if (forceRefresh) emptyMap() else currentState.channelEpgStates
         )
 
         scope.launch(ioDispatcher) {
             val result = repository.fetchLiveCategoriesForList(targetListId)
 
-            // PÓS-VERIFICAÇÃO DETERMINÍSTICA DE GERAÇÃO E AUTORIZAÇÃO:
             val latestState = _uiState.value
             if (requestId != liveCategoriesRequestId.get() ||
                 latestState.selectedListId != targetListId ||
@@ -321,7 +333,6 @@ class ActivationViewModel(
                 latestState.credentials?.status != ActivationStatus.ACTIVE ||
                 latestState.listSummaries.none { it.id == targetListId }
             ) {
-                // Descarta resposta atrasada de requisição obsoleta e limpa o ID do conjunto de carregamento
                 if (requestId == currentCounter) {
                     _uiState.value = _uiState.value.copy(
                         loadingStreamCategoryIds = _uiState.value.loadingStreamCategoryIds - categoryId
@@ -337,9 +348,9 @@ class ActivationViewModel(
 
                     val newStreamId = if (isCurrentCat) {
                         if (currentStreamId != null && result.channels.any { it.streamId == currentStreamId }) {
-                            currentStreamId // Preserva a seleção válida existente
+                            currentStreamId
                         } else {
-                            result.channels.firstOrNull()?.streamId // Seleciona o 1º canal disponível ou null se vazio
+                            result.channels.firstOrNull()?.streamId
                         }
                     } else {
                         currentStreamId
@@ -396,7 +407,6 @@ class ActivationViewModel(
             return
         }
 
-        // Evita requisições duplicadas simultâneas ou re-consultas de um catálogo já carregado com sucesso (mesmo vazio), exceto com forceRefresh = true
         if (currentState.isLoadingAllLiveStreams || (currentState.hasLoadedAllLiveStreams && !forceRefresh)) return
 
         val requestId = allLiveStreamsRequestId.incrementAndGet()
@@ -460,6 +470,72 @@ class ActivationViewModel(
     }
 
     /**
+     * Consulta o EPG curto (programa atual e próximo) para o streamId especificado.
+     * Implementa cache em memória com validade de 15 minutos e cancelamento de requisições obsoletas.
+     */
+    fun loadEpgForSelectedChannel(streamId: String) {
+        val currentState = _uiState.value
+        val listId = currentState.selectedListId ?: return
+
+        if (streamId.isBlank()) return
+
+        // 1. Verifica cache em memória (válido por 15 minutos = 900.000 ms)
+        val now = System.currentTimeMillis()
+        val cached = epgCache[streamId]
+        if (cached != null && (now - cached.first) < 15 * 60 * 1000L) {
+            val cachedState = cached.second
+            _uiState.value = _uiState.value.copy(
+                channelEpgStates = _uiState.value.channelEpgStates + (streamId to cachedState)
+            )
+            return
+        }
+
+        // 2. Cancela qualquer consulta de EPG em andamento para outro canal
+        epgFetchJob?.cancel()
+
+        // 3. Define estado inicial de carregamento para o canal
+        val loadingState = ShortEpgState(streamId = streamId, isLoading = true)
+        _uiState.value = _uiState.value.copy(
+            channelEpgStates = _uiState.value.channelEpgStates + (streamId to loadingState)
+        )
+
+        epgFetchJob = scope.launch(ioDispatcher) {
+            val result = repository.fetchShortEpgForChannel(listId, streamId)
+
+            val latestState = _uiState.value
+            if (latestState.selectedStreamId != streamId || latestState.selectedListId != listId) {
+                return@launch
+            }
+
+            val finalState = when (result) {
+                is ShortEpgFetchResult.Success -> {
+                    ShortEpgState(
+                        streamId = streamId,
+                        currentProgram = result.currentProgram,
+                        nextProgram = result.nextProgram,
+                        isLoading = false,
+                        hasError = false
+                    )
+                }
+                is ShortEpgFetchResult.Error -> {
+                    ShortEpgState(
+                        streamId = streamId,
+                        isLoading = false,
+                        hasError = true,
+                        errorMessage = result.message
+                    )
+                }
+            }
+
+            epgCache[streamId] = Pair(now, finalState)
+
+            _uiState.value = _uiState.value.copy(
+                channelEpgStates = _uiState.value.channelEpgStates + (streamId to finalState)
+            )
+        }
+    }
+
+    /**
      * Resolve a URL de reprodução direta de streaming para o canal e extensão especificados.
      * Reutiliza as credenciais mantidas em memória sem expô-las no estado público da UI.
      */
@@ -499,6 +575,7 @@ class ActivationViewModel(
 
         if (channelExistsInCurrent) {
             _uiState.value = _uiState.value.copy(selectedStreamId = streamId)
+            loadEpgForSelectedChannel(streamId)
         }
     }
 
@@ -540,6 +617,8 @@ class ActivationViewModel(
             if (isNewList) {
                 liveCategoriesRequestId.incrementAndGet()
                 invalidateAllStreamsRequests()
+                epgCache.clear()
+                epgFetchJob?.cancel()
             }
             _uiState.value = _uiState.value.copy(
                 selectedListId = listId,
@@ -558,6 +637,7 @@ class ActivationViewModel(
                 hasLoadedAllLiveStreams = if (isNewList) false else _uiState.value.hasLoadedAllLiveStreams,
                 isLoadingAllLiveStreams = if (isNewList) false else _uiState.value.isLoadingAllLiveStreams,
                 allLiveStreamsErrorMessage = if (isNewList) null else _uiState.value.allLiveStreamsErrorMessage,
+                channelEpgStates = if (isNewList) emptyMap() else _uiState.value.channelEpgStates,
                 isFullscreen = false
             )
         }
@@ -579,6 +659,8 @@ class ActivationViewModel(
     fun returnToListsFromHome() {
         liveCategoriesRequestId.incrementAndGet()
         invalidateAllStreamsRequests()
+        epgCache.clear()
+        epgFetchJob?.cancel()
         _uiState.value = _uiState.value.copy(
             isHomeActive = false,
             currentNavSection = AppNavSection.HOME,
@@ -588,6 +670,7 @@ class ActivationViewModel(
             hasLoadedAllLiveStreams = false,
             isLoadingAllLiveStreams = false,
             allLiveStreamsErrorMessage = null,
+            channelEpgStates = emptyMap(),
             isFullscreen = false
         )
     }
@@ -650,6 +733,8 @@ class ActivationViewModel(
                 if (listChangedOrRemoved) {
                     liveCategoriesRequestId.incrementAndGet()
                     invalidateAllStreamsRequests()
+                    epgCache.clear()
+                    epgFetchJob?.cancel()
                 }
 
                 _uiState.value = _uiState.value.copy(
@@ -673,6 +758,7 @@ class ActivationViewModel(
                     hasLoadedAllLiveStreams = if (listChangedOrRemoved) false else _uiState.value.hasLoadedAllLiveStreams,
                     isLoadingAllLiveStreams = if (listChangedOrRemoved) false else _uiState.value.isLoadingAllLiveStreams,
                     allLiveStreamsErrorMessage = if (listChangedOrRemoved) null else _uiState.value.allLiveStreamsErrorMessage,
+                    channelEpgStates = if (listChangedOrRemoved) emptyMap() else _uiState.value.channelEpgStates,
                     networkErrorMessage = null,
                     listErrorMessage = checkResult.listErrorMessage,
                     isFullscreen = if (listChangedOrRemoved) false else _uiState.value.isFullscreen
@@ -681,6 +767,8 @@ class ActivationViewModel(
             is DeviceCheckResult.Error -> {
                 liveCategoriesRequestId.incrementAndGet()
                 invalidateAllStreamsRequests()
+                epgCache.clear()
+                epgFetchJob?.cancel()
                 _uiState.value = _uiState.value.copy(
                     credentials = reloadedCreds,
                     listSummaries = emptyList(),
@@ -699,6 +787,7 @@ class ActivationViewModel(
                     hasLoadedAllLiveStreams = false,
                     isLoadingAllLiveStreams = false,
                     allLiveStreamsErrorMessage = null,
+                    channelEpgStates = emptyMap(),
                     networkErrorMessage = checkResult.displayMessage,
                     listErrorMessage = null,
                     isFullscreen = false

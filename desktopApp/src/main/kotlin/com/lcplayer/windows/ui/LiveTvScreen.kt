@@ -21,14 +21,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Tv
@@ -38,6 +41,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -62,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lcplayer.windows.model.LiveStreamChannelSummary
+import com.lcplayer.windows.model.ShortEpgState
 import com.lcplayer.windows.model.XtreamCategorySummary
 import com.lcplayer.windows.player.ComposeVlcPlayer
 import com.lcplayer.windows.ui.theme.StatusErrorText
@@ -168,6 +173,11 @@ fun LiveTvScreen(
         uiState.liveCategories.firstOrNull { it.id == catId }
     }
 
+    // Resolve o estado de EPG para o canal selecionado
+    val currentChannelEpgState = currentSelectedChannelObj?.streamId?.let { streamId ->
+        uiState.channelEpgStates[streamId]
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -186,6 +196,7 @@ fun LiveTvScreen(
             ChannelDetailsPanel(
                 selectedCategory = channelCategoryObj,
                 selectedChannel = currentSelectedChannelObj,
+                epgState = currentChannelEpgState,
                 isFullscreen = true,
                 onToggleFullscreen = onToggleFullscreen,
                 onResolvePlaybackUrl = onResolvePlaybackUrl,
@@ -345,6 +356,7 @@ fun LiveTvScreen(
                                     ChannelDetailsPanel(
                                         selectedCategory = channelCategoryObj,
                                         selectedChannel = currentSelectedChannelObj,
+                                        epgState = currentChannelEpgState,
                                         isFullscreen = false,
                                         onToggleFullscreen = onToggleFullscreen,
                                         onResolvePlaybackUrl = onResolvePlaybackUrl,
@@ -400,6 +412,7 @@ fun LiveTvScreen(
                                     ChannelDetailsPanel(
                                         selectedCategory = channelCategoryObj,
                                         selectedChannel = currentSelectedChannelObj,
+                                        epgState = currentChannelEpgState,
                                         isFullscreen = false,
                                         onToggleFullscreen = onToggleFullscreen,
                                         onResolvePlaybackUrl = onResolvePlaybackUrl,
@@ -1000,17 +1013,20 @@ private fun ChannelListPanel(
 }
 
 /**
- * PAINEL 3: Área para Detalhes e Player Nativo de TV Ao Vivo (Etapa 7)
+ * PAINEL 3: Área para Detalhes, Player Nativo e Guia de Programação EPG (Etapa 8.3)
  */
 @Composable
 private fun ChannelDetailsPanel(
     selectedCategory: XtreamCategorySummary?,
     selectedChannel: LiveStreamChannelSummary?,
+    epgState: ShortEpgState?,
     isFullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
     onResolvePlaybackUrl: suspend (streamId: String, extension: String) -> String?,
     modifier: Modifier = Modifier
 ) {
+    val scrollState = rememberScrollState()
+
     Surface(
         modifier = modifier,
         color = if (isFullscreen) Color.Black else TvCardBackground,
@@ -1019,7 +1035,7 @@ private fun ChannelDetailsPanel(
     ) {
         if (selectedChannel != null) {
             if (isFullscreen) {
-                // MODO FULLSCREEN REAL: O Player de vídeo ocupa 100% da área do painel sem reparenting AWT
+                // MODO FULLSCREEN REAL: O Player de vídeo ocupa 100% da área sem EPG ou controles adicionais
                 ComposeVlcPlayer(
                     streamId = selectedChannel.streamId,
                     channelName = selectedChannel.name,
@@ -1029,22 +1045,27 @@ private fun ChannelDetailsPanel(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                // MODO PAINEL NORMAL (3 Colunas)
+                // MODO PAINEL NORMAL (3 Colunas com Rolagem de Conteúdo)
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(24.dp),
+                        .padding(20.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(scrollState),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
                         // Banner / Insígnia do Canal Selecionado
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(64.dp)
+                                    .size(54.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(TvPrimaryBlue.copy(alpha = 0.25f))
                                     .border(1.dp, TvFocusBorder, RoundedCornerShape(12.dp)),
@@ -1054,7 +1075,7 @@ private fun ChannelDetailsPanel(
                                     imageVector = Icons.Default.LiveTv,
                                     contentDescription = selectedChannel.name,
                                     tint = TvSecondaryBlue,
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(30.dp)
                                 )
                             }
 
@@ -1062,12 +1083,12 @@ private fun ChannelDetailsPanel(
                                 Text(
                                     text = selectedChannel.name,
                                     color = TvTextPrimary,
-                                    fontSize = 22.sp,
+                                    fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.height(3.dp))
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -1081,7 +1102,7 @@ private fun ChannelDetailsPanel(
                                             color = TvSecondaryBlue,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                         )
                                     }
 
@@ -1094,7 +1115,7 @@ private fun ChannelDetailsPanel(
                                             color = TvTextSecondary,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                         )
                                     }
                                 }
@@ -1110,7 +1131,12 @@ private fun ChannelDetailsPanel(
                             onResolvePlaybackUrl = onResolvePlaybackUrl,
                             modifier = Modifier.fillMaxWidth()
                         )
+
+                        // CARTÃO DE PROGRAMAÇÃO EPG (Etapa 8.3)
+                        ChannelEpgCard(epgState = epgState)
                     }
+
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     // Rodapé de Confirmação de Seleção
                     Text(
@@ -1149,6 +1175,193 @@ private fun ChannelDetailsPanel(
                         color = TvTextSecondary,
                         fontSize = 12.sp,
                         textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * CARTÃO DE PROGRAMAÇÃO EPG (Etapa 8.3)
+ * Exibe a programação atual ("AO VIVO AGORA") com barra de progresso e o próximo programa ("A SEGUIR").
+ * Utiliza o tema preto e vermelho do LC Player.
+ */
+@Composable
+private fun ChannelEpgCard(
+    epgState: ShortEpgState?,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = Color(0xFF0D121D),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, TvSurfaceVariant),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Schedule,
+                        contentDescription = "Guia EPG",
+                        tint = Color(0xFFE50914),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Guia de Programação (EPG)",
+                        color = TvTextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (epgState?.isLoading == true) {
+                    CircularProgressIndicator(
+                        color = Color(0xFFE50914),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+
+            when {
+                epgState?.isLoading == true && !epgState.hasEpg -> {
+                    Text(
+                        text = "Consultando programação do canal...",
+                        color = TvTextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                epgState?.hasEpg == true -> {
+                    val curProg = epgState.currentProgram
+                    val nextProg = epgState.nextProgram
+
+                    // PROGRAMA ATUAL (AO VIVO AGORA)
+                    if (curProg != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = Color(0xFFE50914),
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Text(
+                                        text = "AO VIVO",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+
+                                if (curProg.timeRangeFormatted.isNotBlank()) {
+                                    Text(
+                                        text = curProg.timeRangeFormatted,
+                                        color = TvSecondaryBlue,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = curProg.title,
+                                color = TvTextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            // BARRA DE PROGRESSO DO PROGRAMA ATUAL
+                            val startTs = curProg.startTimestamp
+                            val stopTs = curProg.endTimestamp
+                            if (startTs != null && stopTs != null && stopTs > startTs) {
+                                val nowSec = System.currentTimeMillis() / 1000L
+                                val progress = ((nowSec - startTs).toFloat() / (stopTs - startTs).toFloat()).coerceIn(0f, 1f)
+
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(2.dp)),
+                                    color = Color(0xFFE50914),
+                                    trackColor = TvSurfaceVariant
+                                )
+                            }
+
+                            if (!curProg.description.isNullOrBlank()) {
+                                Text(
+                                    text = curProg.description,
+                                    color = TvTextSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // PRÓXIMO PROGRAMA (A SEGUIR)
+                    if (nextProg != null) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = TvSurfaceVariant,
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Text(
+                                        text = "A SEGUIR",
+                                        color = TvTextSecondary,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+
+                                if (nextProg.timeRangeFormatted.isNotBlank()) {
+                                    Text(
+                                        text = nextProg.timeRangeFormatted,
+                                        color = TvTextMuted,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = nextProg.title,
+                                color = TvTextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    Text(
+                        text = "Programação não informada pelo provedor",
+                        color = TvTextMuted,
+                        fontSize = 11.sp
                     )
                 }
             }
