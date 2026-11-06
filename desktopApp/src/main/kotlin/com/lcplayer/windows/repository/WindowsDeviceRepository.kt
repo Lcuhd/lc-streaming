@@ -573,6 +573,35 @@ class WindowsDeviceRepository(
     }
 
     /**
+     * Gera a URL de reprodução direta para o filme VOD e lista ativas especificadas.
+     * Estrutura: <DNS>/movie/<USER>/<PASS>/<STREAM_ID>.<EXTENSION>
+     * Valida se a lista existe em memória e possui status ACTIVE.
+     * Retorna null se as credenciais ou parâmetros forem inválidos, malformados ou se a lista for revogada/inativa.
+     */
+    suspend fun getVodStreamPlaybackUrl(
+        listId: String,
+        streamId: String,
+        extension: String? = "mp4"
+    ): String? = withContext(ioDispatcher) {
+        if (listId.isBlank() || streamId.isBlank()) return@withContext null
+
+        val targetList = inMemoryLists.firstOrNull { it.id == listId && it.status == ListStatus.ACTIVE }
+            ?: return@withContext null
+
+        if (targetList.dns.isBlank() || targetList.username.isEmpty() || targetList.password.isEmpty()) {
+            return@withContext null
+        }
+
+        XtreamVodClient.buildVodStreamPlaybackUrl(
+            dns = targetList.dns,
+            username = targetList.username,
+            password = targetList.password,
+            streamId = streamId,
+            extension = extension
+        )
+    }
+
+    /**
      * Mantido para compatibilidade.
      */
     suspend fun checkDeviceStatusOnline(): WindowsLcAdminResponse = withContext(ioDispatcher) {

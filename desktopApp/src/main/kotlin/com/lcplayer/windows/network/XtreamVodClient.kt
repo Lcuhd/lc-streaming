@@ -18,8 +18,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Cliente HTTP responsável por consultar categorias de Filmes (get_vod_categories),
- * catálogo de Filmes VOD (get_vod_streams) e detalhes completos de filmes (get_vod_info)
- * na API do Xtream Codes.
+ * catálogo de Filmes VOD (get_vod_streams), detalhes completos de filmes (get_vod_info)
+ * e construir a URL de reprodução de filmes na API do Xtream Codes.
  *
  * Diretrizes de Segurança e Resiliência:
  * 1. ISOLAMENTO DE CREDENCIAIS:
@@ -98,6 +98,37 @@ class XtreamVodClient(
                     .addQueryParameter("password", password)
                     .addQueryParameter("action", "get_vod_info")
                     .addQueryParameter("vod_id", vodId.trim())
+                    .build()
+                    .toString()
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        /**
+         * Constrói a URL de reprodução direta de filmes VOD no formato Xtream:
+         * <DNS>/movie/<USER>/<PASS>/<STREAM_ID>.<EXTENSION>
+         */
+        fun buildVodStreamPlaybackUrl(
+            dns: String,
+            username: String,
+            password: String,
+            streamId: String,
+            extension: String? = "mp4"
+        ): String? {
+            if (dns.isBlank() || username.isEmpty() || password.isEmpty() || streamId.isBlank()) return null
+            val baseUrl = dns.trim().toHttpUrlOrNull() ?: return null
+            if (baseUrl.scheme != "http" && baseUrl.scheme != "https") return null
+
+            val cleanExt = extension?.trim()?.removePrefix(".")?.ifBlank { "mp4" } ?: "mp4"
+            val safeExt = if (cleanExt.matches(Regex("^[a-zA-Z0-9]+$"))) cleanExt else "mp4"
+
+            return try {
+                baseUrl.newBuilder()
+                    .addPathSegment("movie")
+                    .addPathSegment(username)
+                    .addPathSegment(password)
+                    .addPathSegment("$streamId.$safeExt")
                     .build()
                     .toString()
             } catch (_: Exception) {

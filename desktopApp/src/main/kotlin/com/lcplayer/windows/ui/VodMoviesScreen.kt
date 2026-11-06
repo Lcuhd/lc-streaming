@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -76,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import com.lcplayer.windows.model.VodDetails
 import com.lcplayer.windows.model.VodMovie
 import com.lcplayer.windows.model.XtreamCategorySummary
+import com.lcplayer.windows.player.ComposeVlcVodPlayer
 import com.lcplayer.windows.ui.theme.StatusErrorText
 import com.lcplayer.windows.ui.theme.TvBackground
 import com.lcplayer.windows.ui.theme.TvCardBackground
@@ -151,6 +151,10 @@ fun VodMoviesScreen(
     onRefreshCategories: () -> Unit,
     onSelectMovieAndShowDetails: (String) -> Unit,
     onCloseDetailsAndReturnToCatalog: () -> Unit,
+    onStartPlayingMovie: () -> Unit,
+    onStopPlayingMovie: () -> Unit,
+    onResolveVodPlaybackUrl: suspend (streamId: String, extension: String?) -> String?,
+    onToggleFullscreen: () -> Unit,
     onUpdateSearchQuery: (String) -> Unit,
     onRefreshCategoryStreams: (String, String) -> Unit,
     onLoadAllVodStreams: (Boolean) -> Unit,
@@ -244,224 +248,238 @@ fun VodMoviesScreen(
                 )
             )
     ) {
-        // Brilho decorativo ambiente azul
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .size(450.dp)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color(0x1A0084FF), Color.Transparent)
-                    )
-                )
-        )
-
-        Row(modifier = Modifier.fillMaxSize()) {
-            // Menu Lateral Expansível da TV
-            TvSideNavRail(
-                selectedItem = selectedNavItem,
-                isRefreshing = uiState.isLoadingVodCategories || uiState.isCheckingOnline,
-                onSelectItem = { item ->
-                    when (item) {
-                        TvSideNavItem.HOME -> onOpenNavSection(AppNavSection.HOME)
-                        TvSideNavItem.LIVE -> onOpenNavSection(AppNavSection.LIVE_TV)
-                        TvSideNavItem.VOD -> {
-                            if (uiState.isViewingVodDetails) {
-                                onCloseDetailsAndReturnToCatalog()
-                            } else {
-                                selectedNavItem = TvSideNavItem.VOD
-                            }
-                        }
-                        TvSideNavItem.SERIES -> infoNoticeMessage = "Seção em breve: Séries"
-                        TvSideNavItem.REFRESH -> {
-                            if (!uiState.isLoadingVodCategories) {
-                                onRefreshCategories()
-                            }
-                        }
-                        TvSideNavItem.SETTINGS -> showCredentialsModal = true
-                    }
-                }
+        if (uiState.isPlayingVodMovie && currentSelectedMovieObj != null) {
+            // MODO DE REPRODUÇÃO REAL VOD VIA VLCJ (Etapa 9.3A)
+            ComposeVlcVodPlayer(
+                movie = currentSelectedMovieObj,
+                details = vodDetailsObj,
+                isFullscreen = uiState.isFullscreen,
+                onToggleFullscreen = onToggleFullscreen,
+                onBackToDetails = onStopPlayingMovie,
+                onResolvePlaybackUrl = onResolveVodPlaybackUrl,
+                modifier = Modifier.fillMaxSize()
             )
-
-            // Área de Conteúdo Principal
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(start = 24.dp, top = 20.dp, end = 28.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                CompactCategoriesHeaderBar(
-                    listTitle = activeListSummary?.title ?: "LC Player",
-                    sourceName = activeListSummary?.sourceName ?: "Servidor",
-                    isConnected = uiState.isOnlineConfirmed,
-                    onReturnToLists = onReturnToLists,
-                    onShowDeviceCredentials = { showCredentialsModal = true }
+        } else {
+            // MODO NAVEGAÇÃO (CATÁLOGO OU DETALHES)
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Brilho decorativo ambiente azul
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(450.dp)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(Color(0x1A0084FF), Color.Transparent)
+                            )
+                        )
                 )
 
-                // Mensagem Informativa Temporária
-                AnimatedVisibility(visible = infoNoticeMessage != null) {
-                    val msg = infoNoticeMessage ?: ""
-                    Surface(
-                        color = TvSurfaceVariant,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, TvSecondaryBlue.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = null,
-                                tint = TvSecondaryBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = msg,
-                                color = TvTextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
+                Row(modifier = Modifier.fillMaxSize()) {
+                    // Menu Lateral Expansível da TV
+                    TvSideNavRail(
+                        selectedItem = selectedNavItem,
+                        isRefreshing = uiState.isLoadingVodCategories || uiState.isCheckingOnline,
+                        onSelectItem = { item ->
+                            when (item) {
+                                TvSideNavItem.HOME -> onOpenNavSection(AppNavSection.HOME)
+                                TvSideNavItem.LIVE -> onOpenNavSection(AppNavSection.LIVE_TV)
+                                TvSideNavItem.VOD -> {
+                                    if (uiState.isViewingVodDetails) {
+                                        onCloseDetailsAndReturnToCatalog()
+                                    } else {
+                                        selectedNavItem = TvSideNavItem.VOD
+                                    }
+                                }
+                                TvSideNavItem.SERIES -> infoNoticeMessage = "Seção em breve: Séries"
+                                TvSideNavItem.REFRESH -> {
+                                    if (!uiState.isLoadingVodCategories) {
+                                        onRefreshCategories()
+                                    }
+                                }
+                                TvSideNavItem.SETTINGS -> showCredentialsModal = true
+                            }
                         }
-                    }
-                }
-
-                if (uiState.isViewingVodDetails && currentSelectedMovieObj != null) {
-                    // MODO TELA PRÓPRIA DE DETALHES DO FILME (Etapa 9.2)
-                    VodMovieDetailsFullView(
-                        movie = currentSelectedMovieObj,
-                        categoryObj = movieCategoryObj,
-                        details = vodDetailsObj,
-                        isLoadingDetails = uiState.isLoadingVodDetails,
-                        errorMessage = uiState.vodDetailsErrorMessage,
-                        onBackToCatalog = onCloseDetailsAndReturnToCatalog,
-                        onPlayClick = {
-                            infoNoticeMessage = "Reprodução VOD — A reprodução de vídeo de filmes será ativada na próxima etapa."
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
                     )
-                } else {
-                    // MODO CATÁLOGO EM 2 COLUNAS (Categorias + Grid de Capas)
-                    OutlinedTextField(
-                        value = uiState.vodSearchQuery,
-                        onValueChange = onUpdateSearchQuery,
-                        textStyle = TextStyle(
-                            fontSize = 13.sp,
-                            color = TvTextPrimary,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        placeholder = {
-                            Text(
-                                text = "Pesquisar filmes no catálogo...",
-                                fontSize = 13.sp,
-                                color = TvTextMuted,
-                                fontWeight = FontWeight.Medium
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = "Buscar",
-                                tint = TvSecondaryBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        trailingIcon = {
-                            if (uiState.vodSearchQuery.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { onUpdateSearchQuery("") },
-                                    modifier = Modifier.size(24.dp)
+
+                    // Área de Conteúdo Principal
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(start = 24.dp, top = 20.dp, end = 28.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        CompactCategoriesHeaderBar(
+                            listTitle = activeListSummary?.title ?: "LC Player",
+                            sourceName = activeListSummary?.sourceName ?: "Servidor",
+                            isConnected = uiState.isOnlineConfirmed,
+                            onReturnToLists = onReturnToLists,
+                            onShowDeviceCredentials = { showCredentialsModal = true }
+                        )
+
+                        // Mensagem Informativa Temporária
+                        AnimatedVisibility(visible = infoNoticeMessage != null) {
+                            val msg = infoNoticeMessage ?: ""
+                            Surface(
+                                color = TvSurfaceVariant,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, TvSecondaryBlue.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Clear,
-                                        contentDescription = "Limpar busca",
-                                        tint = TvTextMuted,
-                                        modifier = Modifier.size(16.dp)
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = TvSecondaryBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = msg,
+                                        color = TvTextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
                                     )
                                 }
                             }
-                        },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = TvFocusBorder,
-                            unfocusedBorderColor = TvSurfaceVariant,
-                            focusedContainerColor = TvCardBackground,
-                            unfocusedContainerColor = TvCardBackground,
-                            focusedTextColor = TvTextPrimary,
-                            unfocusedTextColor = TvTextPrimary
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 50.dp)
-                    )
+                        }
 
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            // Coluna 1: Categorias VOD
-                            VodCategoryListPanel(
-                                categories = uiState.vodCategories,
-                                selectedCategoryId = uiState.selectedVodCategoryId,
-                                isLoading = uiState.isLoadingVodCategories,
-                                errorMessage = uiState.vodCategoriesErrorMessage,
-                                onSelectCategory = onSelectCategory,
-                                onRefreshCategories = onRefreshCategories,
+                        if (uiState.isViewingVodDetails && currentSelectedMovieObj != null) {
+                            // MODO TELA PRÓPRIA DE DETALHES DO FILME (Etapa 9.2)
+                            VodMovieDetailsFullView(
+                                movie = currentSelectedMovieObj,
+                                categoryObj = movieCategoryObj,
+                                details = vodDetailsObj,
+                                isLoadingDetails = uiState.isLoadingVodDetails,
+                                errorMessage = uiState.vodDetailsErrorMessage,
+                                onBackToCatalog = onCloseDetailsAndReturnToCatalog,
+                                onPlayClick = onStartPlayingMovie,
                                 modifier = Modifier
-                                    .width(260.dp)
-                                    .fillMaxHeight()
+                                    .fillMaxWidth()
+                                    .weight(1f)
                             )
-
-                            // Coluna 2: Grid de Capas do Catálogo de Filmes
-                            VodCatalogGridPanel(
-                                selectedCategory = selectedCategoryObj,
-                                rawMovies = rawDisplayMovies,
-                                filteredMovies = filteredDisplayMovies,
-                                isLoading = if (isGlobalSearchActive) uiState.isLoadingAllVodStreams else isCategoryLoading,
-                                errorMessage = if (isGlobalSearchActive) uiState.allVodStreamsErrorMessage else selectedCategoryObj?.let { uiState.vodStreamsErrorMap[it.id] },
-                                isGlobalSearchActive = isGlobalSearchActive,
-                                selectedStreamId = uiState.selectedVodStreamId,
-                                onSelectMovie = { streamId ->
-                                    onSelectMovieAndShowDetails(streamId)
+                        } else {
+                            // MODO CATÁLOGO EM 2 COLUNAS (Categorias + Grid de Capas)
+                            OutlinedTextField(
+                                value = uiState.vodSearchQuery,
+                                onValueChange = onUpdateSearchQuery,
+                                textStyle = TextStyle(
+                                    fontSize = 13.sp,
+                                    color = TvTextPrimary,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                placeholder = {
+                                    Text(
+                                        text = "Pesquisar filmes no catálogo...",
+                                        fontSize = 13.sp,
+                                        color = TvTextMuted,
+                                        fontWeight = FontWeight.Medium
+                                    )
                                 },
-                                onRetryVod = {
-                                    if (isGlobalSearchActive) {
-                                        onLoadAllVodStreams(true)
-                                    } else {
-                                        selectedCategoryObj?.let { cat ->
-                                            onRefreshCategoryStreams(cat.id, cat.name)
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = "Buscar",
+                                        tint = TvSecondaryBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (uiState.vodSearchQuery.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = { onUpdateSearchQuery("") },
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Clear,
+                                                contentDescription = "Limpar busca",
+                                                tint = TvTextMuted,
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         }
                                     }
                                 },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = TvFocusBorder,
+                                    unfocusedBorderColor = TvSurfaceVariant,
+                                    focusedContainerColor = TvCardBackground,
+                                    unfocusedContainerColor = TvCardBackground,
+                                    focusedTextColor = TvTextPrimary,
+                                    unfocusedTextColor = TvTextPrimary
+                                ),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
                             )
+
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    // Coluna 1: Categorias VOD
+                                    VodCategoryListPanel(
+                                        categories = uiState.vodCategories,
+                                        selectedCategoryId = uiState.selectedVodCategoryId,
+                                        isLoading = uiState.isLoadingVodCategories,
+                                        errorMessage = uiState.vodCategoriesErrorMessage,
+                                        onSelectCategory = onSelectCategory,
+                                        onRefreshCategories = onRefreshCategories,
+                                        modifier = Modifier
+                                            .width(260.dp)
+                                            .fillMaxHeight()
+                                    )
+
+                                    // Coluna 2: Grid de Capas do Catálogo de Filmes
+                                    VodCatalogGridPanel(
+                                        selectedCategory = selectedCategoryObj,
+                                        rawMovies = rawDisplayMovies,
+                                        filteredMovies = filteredDisplayMovies,
+                                        isLoading = if (isGlobalSearchActive) uiState.isLoadingAllVodStreams else isCategoryLoading,
+                                        errorMessage = if (isGlobalSearchActive) uiState.allVodStreamsErrorMessage else selectedCategoryObj?.let { uiState.vodStreamsErrorMap[it.id] },
+                                        isGlobalSearchActive = isGlobalSearchActive,
+                                        selectedStreamId = uiState.selectedVodStreamId,
+                                        onSelectMovie = { streamId ->
+                                            onSelectMovieAndShowDetails(streamId)
+                                        },
+                                        onRetryVod = {
+                                            if (isGlobalSearchActive) {
+                                                onLoadAllVodStreams(true)
+                                            } else {
+                                                selectedCategoryObj?.let { cat ->
+                                                    onRefreshCategoryStreams(cat.id, cat.name)
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
 
-        // Modal de Informações do Dispositivo
-        if (showCredentialsModal && uiState.credentials != null) {
-            DeviceCredentialsModalDialog(
-                credentials = uiState.credentials,
-                isOnlineConfirmed = uiState.isOnlineConfirmed,
-                onDismiss = { showCredentialsModal = false }
-            )
+                // Modal de Informações do Dispositivo
+                if (showCredentialsModal && uiState.credentials != null) {
+                    DeviceCredentialsModalDialog(
+                        credentials = uiState.credentials,
+                        isOnlineConfirmed = uiState.isOnlineConfirmed,
+                        onDismiss = { showCredentialsModal = false }
+                    )
+                }
+            }
         }
     }
 }
@@ -912,7 +930,7 @@ private fun VodMovieCard(
 
 /**
  * TELA PRÓPRIA DE DETALHES DO FILME SELECIONADO (Etapa 9.2)
- * Exibe as informações completas obtidas via get_vod_info e o botão azul "Assistir".
+ * Exibe as informações completas obtidas via get_vod_info e o botão azul "Assistir Filme".
  */
 @Composable
 private fun VodMovieDetailsFullView(
@@ -1228,7 +1246,7 @@ private fun VodMovieDetailsFullView(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Módulo VOD — Seleção e detalhes de filmes ativados no LC Player Windows. A reprodução do arquivo de vídeo será implementada na próxima etapa.",
+                                text = "Módulo VOD — Seleção e detalhes de filmes ativados no LC Player Windows. Clique em 'Assistir Filme' para iniciar a reprodução.",
                                 color = TvTextSecondary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium

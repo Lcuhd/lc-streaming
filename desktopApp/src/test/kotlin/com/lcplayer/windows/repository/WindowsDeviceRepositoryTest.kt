@@ -1129,4 +1129,43 @@ class WindowsDeviceRepositoryTest {
         assertEquals("Homem de Ferro", detailsResult.details.title)
         assertEquals("Sinopse do filme Homem de Ferro.", detailsResult.details.plot)
     }
+
+    @Test
+    fun testGetVodStreamPlaybackUrlWithActiveList() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Playback VOD Test",
+              "dns": "$serverUrl",
+              "username": "usr_vod",
+              "password": "pwd_vod",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        val playbackUrl = repository.getVodStreamPlaybackUrl("101", "501", "mkv")
+        assertNotNull(playbackUrl)
+        assertEquals("$serverUrl/movie/usr_vod/pwd_vod/501.mkv", playbackUrl)
+    }
 }

@@ -60,6 +60,18 @@ class XtreamVodClientTest {
     }
 
     @Test
+    fun testBuildVodStreamPlaybackUrl() {
+        val url = XtreamVodClient.buildVodStreamPlaybackUrl(
+            dns = "http://servidor-teste.com:8080/",
+            username = "usr123",
+            password = "pwd123",
+            streamId = "501",
+            extension = "mkv"
+        )
+        assertEquals("http://servidor-teste.com:8080/movie/usr123/pwd123/501.mkv", url)
+    }
+
+    @Test
     fun testFetchVodCategoriesSuccess() {
         val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
 

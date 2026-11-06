@@ -2166,4 +2166,60 @@ class ActivationViewModelTest {
             assertEquals("501", viewModel.uiState.value.selectedVodStreamId)
         }
     }
+
+    @Test
+    fun testStartAndStopPlayingVodMovie() {
+        runBlocking {
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+
+            assertFalse(viewModel.uiState.value.isPlayingVodMovie)
+
+            viewModel.startPlayingVodMovie()
+            assertTrue(viewModel.uiState.value.isPlayingVodMovie)
+
+            viewModel.stopPlayingVodMovie()
+            assertFalse(viewModel.uiState.value.isPlayingVodMovie)
+        }
+    }
+
+    @Test
+    fun testSelectListAndOpenHomePreservesVodStreamsErrorMap() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            viewModel.openNavSection(AppNavSection.VOD)
+
+            // Simula erro de categoria VOD
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(500)
+                    .setBody("""{"error": "failure"}""")
+            )
+            viewModel.loadVodStreamsForCategory("10", "Ação")
+
+            assertNotNull(viewModel.uiState.value.vodStreamsErrorMap["10"])
+
+            // Re-seleciona a mesma lista '101' (isNewList = false)
+            viewModel.selectListAndOpenHome("101")
+
+            // Confirma que vodStreamsErrorMap é preservado quando isNewList = false
+            assertNotNull(viewModel.uiState.value.vodStreamsErrorMap["10"])
+        }
+    }
 }

@@ -1,0 +1,877 @@
+package com.lcplayer.windows.player
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.SwingPanel
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lcplayer.windows.model.VodDetails
+import com.lcplayer.windows.model.VodMovie
+import com.lcplayer.windows.ui.theme.StatusErrorText
+import com.lcplayer.windows.ui.theme.TvCardBackground
+import com.lcplayer.windows.ui.theme.TvFocusBorder
+import com.lcplayer.windows.ui.theme.TvSecondaryBlue
+import com.lcplayer.windows.ui.theme.TvSurface
+import com.lcplayer.windows.ui.theme.TvSurfaceVariant
+import com.lcplayer.windows.ui.theme.TvTextPrimary
+import com.lcplayer.windows.ui.theme.TvTextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uk.co.caprica.vlcj.factory.discovery.NativeDiscovery
+import uk.co.caprica.vlcj.player.base.MediaPlayer
+import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
+import uk.co.caprica.vlcj.player.base.TrackDescription
+import uk.co.caprica.vlcj.player.component.EmbeddedMediaPlayerComponent
+
+/**
+ * Componente nativo de reprodução de Filmes VOD no LC Player Windows via VLCJ.
+ *
+ * Arquitetura e Recursos:
+ * 1. SEPARAÇÃO FÍSICA DA BARRA DE CONTROLES (FORA DO AWT CANVAS):
+ *    - O SwingPanel do VLCJ ocupa a região superior (weight 1f) no modo janela e 100% no modo Fullscreen.
+ *    - A barra de controles é exibida fora da superfície nativa AWT, em um container Compose flexível com altura mínima de 88.dp.
+ * 2. NAVEGAÇÃO TEMPORAL (SEEK VOD) E CONTROLES:
+ *    - Suporta barra de progresso / slider interativo e marcador de tempo decorrido/total (01:20:15 / 02:05:00).
+ *    - Permite alternar Play/Pause, retroceder 10s, avançar 10s, Mute/Unmute, legendas CC e Fullscreen.
+ * 3. DETECÇÃO E SELEÇÃO MANUAL DE LEGENDAS (VLCJ Subpictures API):
+ *    - Detecta faixas de legendas disponíveis via `subpictures().trackDescriptions()`.
+ *    - Exibe menu fora do Canvas nativo ao clicar no ícone CC permitindo escolher faixas reais ou "Desativadas" sem reiniciar a reprodução.
+ * 4. ATALHOS DE TECLADO E MOUSE:
+ *    - Espaço: Play/Pause.
+ *    - Seta Esquerda / Direita: -10s / +10s.
+ *    - ESC em fullscreen: sai da tela cheia sem interromper a mídia.
+ *    - ESC em janela: volta aos detalhes do filme.
+ */
+@Composable
+fun ComposeVlcVodPlayer(
+    movie: VodMovie,
+    details: VodDetails? = null,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
+    onBackToDetails: () -> Unit = {},
+    onResolvePlaybackUrl: suspend (streamId: String, extension: String?) -> String?,
+    modifier: Modifier = Modifier
+) {
+    var isLibVlcAvailable by remember { mutableStateOf<Boolean?>(null) }
+    var isLoading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var retryTrigger by remember { mutableStateOf(0) }
+    var isMuted by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(true) }
+
+    var currentTimeMs by remember { mutableStateOf(0L) }
+    var totalDurationMs by remember { mutableStateOf(0L) }
+    var isUserSeeking by remember { mutableStateOf(false) }
+
+    // Legendas manuais (VLCJ Subpictures API)
+    var isSubtitleMenuOpen by remember { mutableStateOf(false) }
+    var subtitleTracks by remember { mutableStateOf<List<TrackDescription>>(emptyList()) }
+    var selectedSubtitleTrackId by remember { mutableStateOf(-1) }
+
+    val coroutineScope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+
+    val movieTitle = details?.title ?: movie.name
+    val extension = details?.containerExtension ?: movie.containerExtension ?: "mp4"
+
+    // Foco inicial do teclado para captura de atalhos (Espaço, Setas, ESC)
+    LaunchedEffect(Unit) {
+        try {
+            focusRequester.requestFocus()
+        } catch (_: Throwable) {}
+    }
+
+    LaunchedEffect(isFullscreen) {
+        try {
+            focusRequester.requestFocus()
+        } catch (_: Throwable) {}
+    }
+
+    LaunchedEffect(Unit) {
+        val discovered = withContext(Dispatchers.IO) {
+            try {
+                NativeDiscovery().discover()
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        isLibVlcAvailable = discovered
+        if (!discovered) {
+            isLoading = false
+            errorMessage = "LibVLC (VLC 64-bit) não foi encontrada no Windows."
+        }
+    }
+
+    val playerComponent = remember(isLibVlcAvailable) {
+        if (isLibVlcAvailable == true) {
+            try {
+                EmbeddedMediaPlayerComponent()
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+    }
+
+    // Registro determinístico do ouvinte de eventos do VLCJ e legendas
+    DisposableEffect(playerComponent, movie.streamId) {
+        val comp = playerComponent
+        if (comp != null) {
+            val mediaPlayer = comp.mediaPlayer()
+            val boundStreamId = movie.streamId
+
+            val eventListener = object : MediaPlayerEventAdapter() {
+                override fun playing(mediaPlayer: MediaPlayer?) {
+                    coroutineScope.launch(Dispatchers.Main) {
+                        if (movie.streamId == boundStreamId) {
+                            isLoading = false
+                            errorMessage = null
+                            isPlaying = true
+
+                            // Detecta as faixas de legendas disponíveis no VLCJ após o carregamento da mídia
+                            try {
+                                val tracks = mediaPlayer?.subpictures()?.trackDescriptions() ?: emptyList()
+                                subtitleTracks = tracks
+                                selectedSubtitleTrackId = mediaPlayer?.subpictures()?.track() ?: -1
+                            } catch (_: Throwable) {}
+                        }
+                    }
+                }
+
+                override fun timeChanged(mediaPlayer: MediaPlayer?, newTime: Long) {
+                    coroutineScope.launch(Dispatchers.Main) {
+                        if (movie.streamId == boundStreamId && !isUserSeeking) {
+                            currentTimeMs = newTime
+                        }
+                    }
+                }
+
+                override fun lengthChanged(mediaPlayer: MediaPlayer?, newLength: Long) {
+                    coroutineScope.launch(Dispatchers.Main) {
+                        if (movie.streamId == boundStreamId) {
+                            totalDurationMs = newLength
+                        }
+                    }
+                }
+
+                override fun error(mediaPlayer: MediaPlayer?) {
+                    coroutineScope.launch(Dispatchers.Main) {
+                        if (movie.streamId == boundStreamId) {
+                            isLoading = false
+                            errorMessage = "Não foi possível reproduzir o vídeo do filme."
+                            isPlaying = false
+                        }
+                    }
+                }
+            }
+
+            mediaPlayer.events().addMediaPlayerEventListener(eventListener)
+
+            onDispose {
+                try {
+                    mediaPlayer.events().removeMediaPlayerEventListener(eventListener)
+                } catch (_: Throwable) {}
+            }
+        } else {
+            onDispose {}
+        }
+    }
+
+    // Resolução e início da reprodução no VLCJ
+    LaunchedEffect(movie.streamId, isLibVlcAvailable, retryTrigger) {
+        if (isLibVlcAvailable == true && playerComponent != null) {
+            isLoading = true
+            errorMessage = null
+            currentTimeMs = 0L
+            totalDurationMs = 0L
+            subtitleTracks = emptyList()
+            selectedSubtitleTrackId = -1
+            isSubtitleMenuOpen = false
+
+            val mediaPlayer = playerComponent.mediaPlayer()
+
+            withContext(Dispatchers.IO) {
+                try {
+                    if (mediaPlayer.status().isPlaying) {
+                        mediaPlayer.controls().stop()
+                    }
+
+                    val url = onResolvePlaybackUrl(movie.streamId, extension)
+
+                    if (!url.isNullOrBlank()) {
+                        mediaPlayer.video().setAspectRatio(null)
+                        mediaPlayer.media().play(url)
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            isLoading = false
+                            errorMessage = "URL do filme indisponível ou credenciais da lista inválidas."
+                        }
+                    }
+                } catch (_: Throwable) {
+                    withContext(Dispatchers.Main) {
+                        isLoading = false
+                        errorMessage = "Falha ao iniciar o reprodutor VOD de vídeo."
+                    }
+                }
+            }
+        }
+    }
+
+    DisposableEffect(playerComponent) {
+        onDispose {
+            playerComponent?.let { comp ->
+                try {
+                    val mp = comp.mediaPlayer()
+                    if (mp.status().isPlaying) {
+                        mp.controls().stop()
+                    }
+                    comp.release()
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    val containerShape = if (isFullscreen) RoundedCornerShape(0.dp) else RoundedCornerShape(14.dp)
+    val containerBorder = if (isFullscreen) BorderStroke(0.dp, Color.Transparent) else BorderStroke(1.dp, TvSurfaceVariant)
+
+    Surface(
+        modifier = modifier
+            .then(
+                if (isFullscreen) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .height(480.dp)
+                }
+            )
+            .clip(containerShape)
+            .border(containerBorder, containerShape)
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyDown) {
+                    when (keyEvent.key) {
+                        Key.Escape -> {
+                            if (isSubtitleMenuOpen) {
+                                isSubtitleMenuOpen = false
+                            } else if (isFullscreen) {
+                                onToggleFullscreen()
+                            } else {
+                                onBackToDetails()
+                            }
+                            true
+                        }
+                        Key.Spacebar -> {
+                            playerComponent?.let { comp ->
+                                try {
+                                    val mp = comp.mediaPlayer()
+                                    if (isPlaying) {
+                                        mp.controls().pause()
+                                        isPlaying = false
+                                    } else {
+                                        mp.controls().play()
+                                        isPlaying = true
+                                    }
+                                } catch (_: Throwable) {}
+                            }
+                            true
+                        }
+                        Key.DirectionLeft -> {
+                            // Retroceder 10 segundos
+                            playerComponent?.let { comp ->
+                                try {
+                                    val newTime = (currentTimeMs - 10000L).coerceAtLeast(0L)
+                                    currentTimeMs = newTime
+                                    comp.mediaPlayer().controls().setTime(newTime)
+                                } catch (_: Throwable) {}
+                            }
+                            true
+                        }
+                        Key.DirectionRight -> {
+                            // Avançar 10 segundos
+                            playerComponent?.let { comp ->
+                                try {
+                                    val targetMax = if (totalDurationMs > 0) totalDurationMs else currentTimeMs + 10000L
+                                    val newTime = (currentTimeMs + 10000L).coerceAtMost(targetMax)
+                                    currentTimeMs = newTime
+                                    comp.mediaPlayer().controls().setTime(newTime)
+                                } catch (_: Throwable) {}
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                } else {
+                    false
+                }
+            },
+        color = Color.Black,
+        shape = containerShape
+    ) {
+        val available = isLibVlcAvailable
+        Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            when {
+                available == false -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Info,
+                                contentDescription = null,
+                                tint = TvSecondaryBlue,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "LibVLC (VLC 64-bit) não encontrada",
+                                color = TvTextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Instale o VLC Media Player 64-bit no Windows para assistir aos filmes.",
+                                color = TvTextSecondary,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+
+                available == true && playerComponent != null -> {
+                    // 1. ÁREA DE VÍDEO DO FILME (Em modo janela ocupa weight(1f) garantindo espaço para a barra inferior; em Fullscreen ocupa 100%)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (isFullscreen) Modifier.fillMaxSize() else Modifier.weight(1f))
+                            .background(Color.Black),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        SwingPanel(
+                            factory = { playerComponent },
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        // Camada de Loading
+                        if (isLoading) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.75f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    CircularProgressIndicator(
+                                        color = TvSecondaryBlue,
+                                        strokeWidth = 3.dp,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text(
+                                        text = "Carregando o filme $movieTitle...",
+                                        color = TvTextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+
+                        // Camada de Erro
+                        if (errorMessage != null && !isLoading) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(TvCardBackground),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Warning,
+                                        contentDescription = null,
+                                        tint = StatusErrorText,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text(
+                                        text = errorMessage ?: "Falha na reprodução do filme",
+                                        color = TvTextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        OutlinedButton(
+                                            onClick = onBackToDetails,
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TvSecondaryBlue)
+                                        ) {
+                                            Text("Voltar aos detalhes", fontSize = 12.sp)
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                isLoading = true
+                                                errorMessage = null
+                                                retryTrigger++
+                                            },
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TvTextPrimary)
+                                        ) {
+                                            Icon(imageVector = Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Tentar novamente", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. CONTROLES VOD PERMANENTES FORA DO AWT CANVAS (!isFullscreen)
+                    if (!isFullscreen) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .wrapContentHeight()
+                        ) {
+                            // MENU DE LEGENDAS (CC) EXIBIDO NA ÁREA COMPOSE FORA DO CANVAS NATIVO
+                            AnimatedVisibility(visible = isSubtitleMenuOpen) {
+                                Surface(
+                                    color = Color(0xFF0E1420),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, TvFocusBorder),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Legendas (CC)",
+                                                color = TvTextPrimary,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+
+                                            IconButton(
+                                                onClick = { isSubtitleMenuOpen = false },
+                                                modifier = Modifier.size(20.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = "Fechar",
+                                                    tint = TvTextSecondary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+
+                                        // Opção: Desativadas
+                                        val isOffSelected = selectedSubtitleTrackId == -1
+                                        Surface(
+                                            color = if (isOffSelected) TvSurface else Color.Transparent,
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    try {
+                                                        playerComponent.mediaPlayer().subpictures().setTrack(-1)
+                                                        selectedSubtitleTrackId = -1
+                                                    } catch (_: Throwable) {}
+                                                    isSubtitleMenuOpen = false
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "Desativadas",
+                                                    color = if (isOffSelected) TvSecondaryBlue else TvTextPrimary,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (isOffSelected) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                                if (isOffSelected) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = null,
+                                                        tint = TvSecondaryBlue,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        val availableTracks = subtitleTracks.filter { it.id() != -1 }
+                                        if (availableTracks.isEmpty()) {
+                                            Text(
+                                                text = "Nenhuma legenda disponível",
+                                                color = TvTextSecondary,
+                                                fontSize = 11.sp,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                            )
+                                        } else {
+                                            availableTracks.forEach { track ->
+                                                val isTrackSelected = selectedSubtitleTrackId == track.id()
+                                                val trackName = track.description()?.ifBlank { "Faixa ${track.id()}" } ?: "Faixa ${track.id()}"
+
+                                                Surface(
+                                                    color = if (isTrackSelected) TvSurface else Color.Transparent,
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable {
+                                                            try {
+                                                                playerComponent.mediaPlayer().subpictures().setTrack(track.id())
+                                                                selectedSubtitleTrackId = track.id()
+                                                            } catch (_: Throwable) {}
+                                                            isSubtitleMenuOpen = false
+                                                        }
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Text(
+                                                            text = trackName,
+                                                            color = if (isTrackSelected) TvSecondaryBlue else TvTextPrimary,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = if (isTrackSelected) FontWeight.Bold else FontWeight.Medium
+                                                        )
+                                                        if (isTrackSelected) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Check,
+                                                                contentDescription = null,
+                                                                tint = TvSecondaryBlue,
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // BARRA DE CONTROLES INFERIOR RESERVADA (FORA DO AWT CANVAS)
+                            Surface(
+                                color = TvCardBackground,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .wrapContentHeight()
+                                    .heightIn(min = 92.dp)
+                                    .border(1.dp, TvSurfaceVariant)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    // Linha 1: Barra de Progresso / Seek Slider VOD
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Slider(
+                                            value = currentTimeMs.toFloat(),
+                                            onValueChange = { newTime ->
+                                                isUserSeeking = true
+                                                currentTimeMs = newTime.toLong()
+                                            },
+                                            onValueChangeFinished = {
+                                                isUserSeeking = false
+                                                try {
+                                                    playerComponent.mediaPlayer().controls().setTime(currentTimeMs)
+                                                } catch (_: Throwable) {}
+                                            },
+                                            valueRange = 0f..(totalDurationMs.coerceAtLeast(1L).toFloat()),
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = TvSecondaryBlue,
+                                                activeTrackColor = TvSecondaryBlue,
+                                                inactiveTrackColor = TvSurfaceVariant
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        )
+
+                                        Spacer(modifier = Modifier.width(12.dp))
+
+                                        Text(
+                                            text = "${formatTimeMs(currentTimeMs)} / ${formatTimeMs(totalDurationMs)}",
+                                            color = TvTextSecondary,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+
+                                    // Linha 2: Botões de Ação (Voltar, -10s, Play/Pause, +10s, Título, CC, Mute, Fullscreen)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            OutlinedButton(
+                                                onClick = onBackToDetails,
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TvSecondaryBlue),
+                                                modifier = Modifier.height(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                    contentDescription = "Voltar aos Detalhes",
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("◄ Voltar aos Detalhes", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+
+                                            Spacer(modifier = Modifier.width(8.dp))
+
+                                            // Botão -10s
+                                            IconButton(
+                                                onClick = {
+                                                    try {
+                                                        val newTime = (currentTimeMs - 10000L).coerceAtLeast(0L)
+                                                        currentTimeMs = newTime
+                                                        playerComponent.mediaPlayer().controls().setTime(newTime)
+                                                    } catch (_: Throwable) {}
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Replay10,
+                                                    contentDescription = "Voltar 10s",
+                                                    tint = TvSecondaryBlue,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+
+                                            // Botão Play/Pause
+                                            IconButton(
+                                                onClick = {
+                                                    val mp = playerComponent.mediaPlayer()
+                                                    if (isPlaying) {
+                                                        mp.controls().pause()
+                                                        isPlaying = false
+                                                    } else {
+                                                        mp.controls().play()
+                                                        isPlaying = true
+                                                    }
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                                    contentDescription = "Play/Pause",
+                                                    tint = TvSecondaryBlue,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+
+                                            // Botão +10s
+                                            IconButton(
+                                                onClick = {
+                                                    try {
+                                                        val targetMax = if (totalDurationMs > 0) totalDurationMs else currentTimeMs + 10000L
+                                                        val newTime = (currentTimeMs + 10000L).coerceAtMost(targetMax)
+                                                        currentTimeMs = newTime
+                                                        playerComponent.mediaPlayer().controls().setTime(newTime)
+                                                    } catch (_: Throwable) {}
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Forward10,
+                                                    contentDescription = "Avançar 10s",
+                                                    tint = TvSecondaryBlue,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+
+                                            Spacer(modifier = Modifier.width(8.dp))
+
+                                            Text(
+                                                text = movieTitle,
+                                                color = TvTextPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            // Botão de Legendas (CC)
+                                            IconButton(
+                                                onClick = {
+                                                    try {
+                                                        subtitleTracks = playerComponent.mediaPlayer().subpictures().trackDescriptions() ?: emptyList()
+                                                    } catch (_: Throwable) {}
+                                                    isSubtitleMenuOpen = !isSubtitleMenuOpen
+                                                },
+                                                modifier = Modifier
+                                                    .size(32.dp)
+                                                    .background(if (selectedSubtitleTrackId != -1) TvSecondaryBlue.copy(alpha = 0.3f) else Color.Transparent, CircleShape)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.ClosedCaption,
+                                                    contentDescription = "Legendas (CC)",
+                                                    tint = if (selectedSubtitleTrackId != -1) TvSecondaryBlue else TvTextPrimary,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+
+                                            Spacer(modifier = Modifier.width(4.dp))
+
+                                            IconButton(
+                                                onClick = {
+                                                    val mp = playerComponent.mediaPlayer()
+                                                    isMuted = !isMuted
+                                                    mp.audio().setMute(isMuted)
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                                    contentDescription = "Mute",
+                                                    tint = if (isMuted) StatusErrorText else TvSecondaryBlue,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+
+                                            Spacer(modifier = Modifier.width(6.dp))
+
+                                            IconButton(
+                                                onClick = onToggleFullscreen,
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                                    contentDescription = if (isFullscreen) "Sair da Tela Cheia (Esc)" else "Tela Cheia",
+                                                    tint = TvSecondaryBlue,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(
+                            color = TvSecondaryBlue,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatTimeMs(timeMs: Long): String {
+    if (timeMs <= 0) return "00:00"
+    val totalSec = timeMs / 1000
+    val seconds = totalSec % 60
+    val minutes = (totalSec / 60) % 60
+    val hours = totalSec / 3600
+    return if (hours > 0) {
+        String.format("%02d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format("%02d:%02d", minutes, seconds)
+    }
+}

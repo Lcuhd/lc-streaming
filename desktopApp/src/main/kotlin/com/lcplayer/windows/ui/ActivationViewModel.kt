@@ -75,11 +75,12 @@ data class ActivationUiState(
     val hasLoadedAllVodStreams: Boolean = false,
     val isLoadingAllVodStreams: Boolean = false,
     val allVodStreamsErrorMessage: String? = null,
-    // --- Detalhes do Filme VOD e Navegação para Tela Própria (Etapa 9.2) ---
+    // --- Detalhes do Filme VOD e Navegação para Tela Própria (Etapa 9.2 / 9.3A) ---
     val vodDetailsMap: Map<String, VodDetails> = emptyMap(),
     val isViewingVodDetails: Boolean = false,
     val isLoadingVodDetails: Boolean = false,
     val vodDetailsErrorMessage: String? = null,
+    val isPlayingVodMovie: Boolean = false,
     // --- Estado de Tela Cheia Real (Etapa 7.2C) ---
     val isFullscreen: Boolean = false,
     // -----------------------------------------------------------------
@@ -194,6 +195,7 @@ class ActivationViewModel(
             loadingStreamCategoryIds = if (leavingLiveTv) emptySet() else _uiState.value.loadingStreamCategoryIds,
             isLoadingAllLiveStreams = if (leavingLiveTv) false else _uiState.value.isLoadingAllLiveStreams,
             isViewingVodDetails = if (section != AppNavSection.VOD) false else _uiState.value.isViewingVodDetails,
+            isPlayingVodMovie = if (section != AppNavSection.VOD) false else _uiState.value.isPlayingVodMovie,
             isFullscreen = if (leavingLiveTv) false else _uiState.value.isFullscreen
         )
 
@@ -217,6 +219,23 @@ class ActivationViewModel(
 
     fun setFullscreen(enabled: Boolean) {
         _uiState.value = _uiState.value.copy(isFullscreen = enabled)
+    }
+
+    /**
+     * Inicia a reprodução real do filme VOD selecionado no VLCJ (Etapa 9.3A).
+     */
+    fun startPlayingVodMovie() {
+        _uiState.value = _uiState.value.copy(isPlayingVodMovie = true)
+    }
+
+    /**
+     * Encerra a reprodução do filme VOD e retorna para a tela de detalhes.
+     */
+    fun stopPlayingVodMovie() {
+        _uiState.value = _uiState.value.copy(
+            isPlayingVodMovie = false,
+            isFullscreen = false
+        )
     }
 
     /**
@@ -541,7 +560,8 @@ class ActivationViewModel(
             isLoadingAllVodStreams = if (forceRefresh) false else currentState.isLoadingAllVodStreams,
             allVodStreamsErrorMessage = if (forceRefresh) null else currentState.allVodStreamsErrorMessage,
             vodDetailsMap = if (forceRefresh) emptyMap() else currentState.vodDetailsMap,
-            isViewingVodDetails = if (forceRefresh) false else currentState.isViewingVodDetails
+            isViewingVodDetails = if (forceRefresh) false else currentState.isViewingVodDetails,
+            isPlayingVodMovie = if (forceRefresh) false else currentState.isPlayingVodMovie
         )
 
         scope.launch(ioDispatcher) {
@@ -826,6 +846,15 @@ class ActivationViewModel(
     }
 
     /**
+     * Resolve a URL de reprodução direta para um filme VOD no formato Xtream Codes:
+     * <DNS>/movie/<USER>/<PASS>/<STREAM_ID>.<EXTENSION>
+     */
+    suspend fun resolveVodStreamPlaybackUrl(streamId: String, extension: String? = "mp4"): String? {
+        val listId = _uiState.value.selectedListId ?: return null
+        return repository.getVodStreamPlaybackUrl(listId, streamId, extension)
+    }
+
+    /**
      * Seleciona uma categoria de Filmes (VOD) e carrega seus filmes sob demanda.
      */
     fun selectVodCategory(categoryId: String) {
@@ -1091,6 +1120,7 @@ class ActivationViewModel(
                 allVodStreamsErrorMessage = if (isNewList) null else _uiState.value.allVodStreamsErrorMessage,
                 vodDetailsMap = if (isNewList) emptyMap() else _uiState.value.vodDetailsMap,
                 isViewingVodDetails = if (isNewList) false else _uiState.value.isViewingVodDetails,
+                isPlayingVodMovie = if (isNewList) false else _uiState.value.isPlayingVodMovie,
                 isFullscreen = false
             )
         }
@@ -1136,6 +1166,7 @@ class ActivationViewModel(
             allVodStreamsErrorMessage = null,
             vodDetailsMap = emptyMap(),
             isViewingVodDetails = false,
+            isPlayingVodMovie = false,
             isFullscreen = false
         )
     }
@@ -1240,6 +1271,7 @@ class ActivationViewModel(
                     allVodStreamsErrorMessage = if (listChangedOrRemoved) null else _uiState.value.allVodStreamsErrorMessage,
                     vodDetailsMap = if (listChangedOrRemoved) emptyMap() else _uiState.value.vodDetailsMap,
                     isViewingVodDetails = if (listChangedOrRemoved) false else _uiState.value.isViewingVodDetails,
+                    isPlayingVodMovie = if (listChangedOrRemoved) false else _uiState.value.isPlayingVodMovie,
                     networkErrorMessage = null,
                     listErrorMessage = checkResult.listErrorMessage,
                     isFullscreen = if (listChangedOrRemoved) false else _uiState.value.isFullscreen
@@ -1284,6 +1316,7 @@ class ActivationViewModel(
                     allVodStreamsErrorMessage = null,
                     vodDetailsMap = emptyMap(),
                     isViewingVodDetails = false,
+                    isPlayingVodMovie = false,
                     networkErrorMessage = checkResult.displayMessage,
                     listErrorMessage = null,
                     isFullscreen = false
