@@ -136,7 +136,7 @@ fun HomeScreen(
                             onOpenNavSection(AppNavSection.VOD)
                         }
                         TvSideNavItem.SERIES -> {
-                            infoNoticeMessage = "Seção em breve: Séries"
+                            onOpenNavSection(AppNavSection.SERIES)
                         }
                         TvSideNavItem.REFRESH -> {
                             if (!uiState.isCheckingOnline) {

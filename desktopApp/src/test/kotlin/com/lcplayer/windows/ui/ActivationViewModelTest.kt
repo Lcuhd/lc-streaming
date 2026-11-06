@@ -2222,4 +2222,87 @@ class ActivationViewModelTest {
             assertNotNull(viewModel.uiState.value.vodStreamsErrorMap["10"])
         }
     }
+
+    // --- TESTES DA ETAPA 10.1: INTEGRAÇÃO SÉRIES NO VIEWMODEL ---
+
+    @Test
+    fun testLoadSeriesCategoriesForSelectedListPopulatesUiState() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "10", "category_name": "Drama"}, {"category_id": "20", "category_name": "Sci-Fi"}]""")
+            )
+
+            viewModel.openNavSection(AppNavSection.SERIES)
+
+            val state = viewModel.uiState.value
+            assertEquals(AppNavSection.SERIES, state.currentNavSection)
+            assertEquals(2, state.seriesCategories.size)
+            assertEquals("10", state.selectedSeriesCategoryId)
+            assertEquals("Drama", state.seriesCategories[0].name)
+        }
+    }
+
+    @Test
+    fun testLoadSeriesForCategoryPopulatesUiState() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "10", "category_name": "Drama"}]""")
+            )
+
+            viewModel.openNavSection(AppNavSection.SERIES)
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"series_id": "801", "name": "Breaking Bad", "category_id": "10"}]""")
+            )
+
+            viewModel.loadSeriesForCategory("10", "Drama")
+
+            val state = viewModel.uiState.value
+            val seriesList = state.seriesStreamsMap["10"]
+            assertNotNull(seriesList)
+            assertEquals(1, seriesList.size)
+            assertEquals("801", seriesList[0].seriesId)
+            assertEquals("Breaking Bad", seriesList[0].name)
+        }
+    }
 }

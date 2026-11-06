@@ -8,6 +8,8 @@ import com.lcplayer.windows.model.DeviceListSummary
 import com.lcplayer.windows.model.ListStatus
 import com.lcplayer.windows.model.LiveCategoriesResult
 import com.lcplayer.windows.model.LiveStreamsResult
+import com.lcplayer.windows.model.SeriesCategoriesResult
+import com.lcplayer.windows.model.SeriesStreamsResult
 import com.lcplayer.windows.model.ShortEpgFetchResult
 import com.lcplayer.windows.model.VodCategoriesResult
 import com.lcplayer.windows.model.VodDetailsResult
@@ -18,6 +20,7 @@ import com.lcplayer.windows.network.WindowsLcAdminListsResponse
 import com.lcplayer.windows.network.WindowsLcAdminResponse
 import com.lcplayer.windows.network.XtreamEpgClient
 import com.lcplayer.windows.network.XtreamLiveClient
+import com.lcplayer.windows.network.XtreamSeriesClient
 import com.lcplayer.windows.network.XtreamVodClient
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -48,7 +51,7 @@ sealed class DeviceCheckResult {
 /**
  * Repositório responsável por gerenciar a identidade persistente do dispositivo no Windows
  * e efetuar a verificação coordenada de status, carregamento de listas na API do LC Admin
- * e consulta de conteúdos de TV ao vivo, EPG e Filmes (VOD) na API do Xtream.
+ * e consulta de conteúdos de TV ao vivo, EPG, Filmes (VOD) e Séries na API do Xtream.
  *
  * Diretrizes de arquitetura e segurança:
  * 1. FLUXO CENTRALIZADO DE VERIFICAÇÃO:
@@ -60,7 +63,7 @@ sealed class DeviceCheckResult {
  *      exclusivamente em memória dentro da camada do repositório para listas com status ACTIVE.
  *    - Listas com status bloqueado ou vencido NÃO mantêm credenciais armazenadas na memória.
  *    - Resolve DNS, username e password exclusivamente no repositório ao realizar chamadas Xtream.
- *    - Expõe para a UI e ViewModel estritamente metadados seguros através de DeviceListSummary, LiveCategoriesResult, LiveStreamsResult, ShortEpgFetchResult, VodCategoriesResult, VodStreamsResult e VodDetailsResult.
+ *    - Expõe para a UI e ViewModel estritamente metadados seguros através de DeviceListSummary, LiveCategoriesResult, LiveStreamsResult, ShortEpgFetchResult, VodCategoriesResult, VodStreamsResult, VodDetailsResult, SeriesCategoriesResult e SeriesStreamsResult.
  * 3. IDENTIFICAÇÃO E AUTORIZAÇÃO ESTRITA DE LISTAS:
  *    - Exige um ID não vazio estrito para consultas de conteúdo Xtream.
  *    - Rejeita consultas se a lista não existir em memória, estiver inativa/bloqueada ou sem credenciais.
@@ -75,6 +78,7 @@ class WindowsDeviceRepository(
     private val xtreamLiveClient: XtreamLiveClient = XtreamLiveClient(),
     private val xtreamEpgClient: XtreamEpgClient = XtreamEpgClient(),
     private val xtreamVodClient: XtreamVodClient = XtreamVodClient(),
+    private val xtreamSeriesClient: XtreamSeriesClient = XtreamSeriesClient(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
@@ -599,6 +603,152 @@ class WindowsDeviceRepository(
             streamId = streamId,
             extension = extension
         )
+    }
+
+    /**
+     * Consulta as categorias de Séries da lista especificada em 'get_series_categories'.
+     * Exige um ID de lista não vazio e valida a autorização antes e após a requisição.
+     */
+    suspend fun fetchSeriesCategoriesForList(listId: String): SeriesCategoriesResult = withContext(ioDispatcher) {
+        if (listId.isBlank()) {
+            return@withContext SeriesCategoriesResult.AuthError(
+                displayMessage = "Identificador de lista não fornecido"
+            )
+        }
+
+        val targetList = inMemoryLists.firstOrNull { it.id == listId }
+            ?: return@withContext SeriesCategoriesResult.AuthError(
+                displayMessage = "Lista selecionada não encontrada ou não autorizada"
+            )
+
+        if (targetList.status != ListStatus.ACTIVE) {
+            return@withContext SeriesCategoriesResult.AuthError(
+                displayMessage = "Lista selecionada não está ativa"
+            )
+        }
+
+        if (targetList.dns.isBlank() || targetList.username.isBlank() || targetList.password.isBlank()) {
+            return@withContext SeriesCategoriesResult.AuthError(
+                displayMessage = "Credenciais da lista incompletas"
+            )
+        }
+
+        val result = xtreamSeriesClient.fetchSeriesCategories(
+            dns = targetList.dns,
+            username = targetList.username,
+            password = targetList.password
+        )
+
+        val isStillAuthorized = inMemoryLists.any { it.id == listId && it.status == ListStatus.ACTIVE }
+        if (!isStillAuthorized) {
+            return@withContext SeriesCategoriesResult.AuthError(
+                displayMessage = "Autorização da lista foi revogada durante a consulta"
+            )
+        }
+
+        result
+    }
+
+    /**
+     * Consulta as Séries da categoria especificada na lista informada (action=get_series).
+     */
+    suspend fun fetchSeriesForCategory(
+        listId: String,
+        categoryId: String,
+        categoryName: String
+    ): SeriesStreamsResult = withContext(ioDispatcher) {
+        if (listId.isBlank()) {
+            return@withContext SeriesStreamsResult.AuthError(
+                displayMessage = "Identificador de lista não fornecido",
+                categoryId = categoryId
+            )
+        }
+
+        val targetList = inMemoryLists.firstOrNull { it.id == listId }
+            ?: return@withContext SeriesStreamsResult.AuthError(
+                displayMessage = "Lista selecionada não encontrada ou não autorizada",
+                categoryId = categoryId
+            )
+
+        if (targetList.status != ListStatus.ACTIVE) {
+            return@withContext SeriesStreamsResult.AuthError(
+                displayMessage = "Lista selecionada não está ativa",
+                categoryId = categoryId
+            )
+        }
+
+        if (targetList.dns.isBlank() || targetList.username.isBlank() || targetList.password.isBlank()) {
+            return@withContext SeriesStreamsResult.AuthError(
+                displayMessage = "Credenciais da lista incompletas",
+                categoryId = categoryId
+            )
+        }
+
+        val result = xtreamSeriesClient.fetchSeriesForCategory(
+            dns = targetList.dns,
+            username = targetList.username,
+            password = targetList.password,
+            categoryId = categoryId,
+            categoryName = categoryName
+        )
+
+        val isStillAuthorized = inMemoryLists.any { it.id == listId && it.status == ListStatus.ACTIVE }
+        if (!isStillAuthorized) {
+            return@withContext SeriesStreamsResult.AuthError(
+                displayMessage = "Autorização da lista foi revogada durante a consulta",
+                categoryId = categoryId
+            )
+        }
+
+        result
+    }
+
+    /**
+     * Consulta o catálogo completo de Séries da lista especificada sem filtro de categoria.
+     */
+    suspend fun fetchAllSeries(listId: String): SeriesStreamsResult = withContext(ioDispatcher) {
+        if (listId.isBlank()) {
+            return@withContext SeriesStreamsResult.AuthError(
+                displayMessage = "Identificador de lista não fornecido",
+                categoryId = "ALL"
+            )
+        }
+
+        val targetList = inMemoryLists.firstOrNull { it.id == listId }
+            ?: return@withContext SeriesStreamsResult.AuthError(
+                displayMessage = "Lista selecionada não encontrada ou não autorizada",
+                categoryId = "ALL"
+            )
+
+        if (targetList.status != ListStatus.ACTIVE) {
+            return@withContext SeriesStreamsResult.AuthError(
+                displayMessage = "Lista selecionada não está ativa",
+                categoryId = "ALL"
+            )
+        }
+
+        if (targetList.dns.isBlank() || targetList.username.isBlank() || targetList.password.isBlank()) {
+            return@withContext SeriesStreamsResult.AuthError(
+                displayMessage = "Credenciais da lista incompletas",
+                categoryId = "ALL"
+            )
+        }
+
+        val result = xtreamSeriesClient.fetchAllSeries(
+            dns = targetList.dns,
+            username = targetList.username,
+            password = targetList.password
+        )
+
+        val isStillAuthorized = inMemoryLists.any { it.id == listId && it.status == ListStatus.ACTIVE }
+        if (!isStillAuthorized) {
+            return@withContext SeriesStreamsResult.AuthError(
+                displayMessage = "Autorização da lista foi revogada durante a consulta",
+                categoryId = "ALL"
+            )
+        }
+
+        result
     }
 
     /**

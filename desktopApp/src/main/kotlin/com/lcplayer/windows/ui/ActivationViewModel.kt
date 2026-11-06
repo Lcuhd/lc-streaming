@@ -8,6 +8,9 @@ import com.lcplayer.windows.model.DeviceListSummary
 import com.lcplayer.windows.model.LiveCategoriesResult
 import com.lcplayer.windows.model.LiveStreamChannelSummary
 import com.lcplayer.windows.model.LiveStreamsResult
+import com.lcplayer.windows.model.SeriesCategoriesResult
+import com.lcplayer.windows.model.SeriesItem
+import com.lcplayer.windows.model.SeriesStreamsResult
 import com.lcplayer.windows.model.ShortEpgFetchResult
 import com.lcplayer.windows.model.ShortEpgState
 import com.lcplayer.windows.model.VodCategoriesResult
@@ -81,6 +84,20 @@ data class ActivationUiState(
     val isLoadingVodDetails: Boolean = false,
     val vodDetailsErrorMessage: String? = null,
     val isPlayingVodMovie: Boolean = false,
+    // --- Campos de Séries por Categoria (Etapa 10.1) ---
+    val seriesCategories: List<XtreamCategorySummary> = emptyList(),
+    val selectedSeriesCategoryId: String? = null,
+    val isLoadingSeriesCategories: Boolean = false,
+    val seriesCategoriesErrorMessage: String? = null,
+    val seriesStreamsMap: Map<String, List<SeriesItem>> = emptyMap(),
+    val loadingSeriesCategoryIds: Set<String> = emptySet(),
+    val seriesStreamsErrorMap: Map<String, String> = emptyMap(),
+    val selectedSeriesId: String? = null,
+    val seriesSearchQuery: String = "",
+    val allSeriesStreams: List<SeriesItem> = emptyList(),
+    val hasLoadedAllSeriesStreams: Boolean = false,
+    val isLoadingAllSeriesStreams: Boolean = false,
+    val allSeriesStreamsErrorMessage: String? = null,
     // --- Estado de Tela Cheia Real (Etapa 7.2C) ---
     val isFullscreen: Boolean = false,
     // -----------------------------------------------------------------
@@ -117,6 +134,10 @@ class ActivationViewModel(
     private val allVodStreamsRequestId = AtomicLong(0L)
     private val vodStreamsRequestIdMap = ConcurrentHashMap<String, AtomicLong>()
 
+    private val seriesCategoriesRequestId = AtomicLong(0L)
+    private val allSeriesStreamsRequestId = AtomicLong(0L)
+    private val seriesStreamsRequestIdMap = ConcurrentHashMap<String, AtomicLong>()
+
     private fun nextStreamsRequestId(categoryId: String): Long {
         val counter = liveStreamsRequestIdMap.getOrPut(categoryId) { AtomicLong(0L) }
         return counter.incrementAndGet()
@@ -127,11 +148,18 @@ class ActivationViewModel(
         return counter.incrementAndGet()
     }
 
+    private fun nextSeriesStreamsRequestId(categoryId: String): Long {
+        val counter = seriesStreamsRequestIdMap.getOrPut(categoryId) { AtomicLong(0L) }
+        return counter.incrementAndGet()
+    }
+
     private fun invalidateAllStreamsRequests() {
         liveStreamsRequestIdMap.values.forEach { it.incrementAndGet() }
         allLiveStreamsRequestId.incrementAndGet()
         vodStreamsRequestIdMap.values.forEach { it.incrementAndGet() }
         allVodStreamsRequestId.incrementAndGet()
+        seriesStreamsRequestIdMap.values.forEach { it.incrementAndGet() }
+        allSeriesStreamsRequestId.incrementAndGet()
     }
 
     fun initialize() {
@@ -206,6 +234,10 @@ class ActivationViewModel(
         } else if (section == AppNavSection.VOD) {
             if (_uiState.value.vodCategories.isEmpty() && !_uiState.value.isLoadingVodCategories) {
                 loadVodCategoriesForSelectedList(forceRefresh = false)
+            }
+        } else if (section == AppNavSection.SERIES) {
+            if (_uiState.value.seriesCategories.isEmpty() && !_uiState.value.isLoadingSeriesCategories) {
+                loadSeriesCategoriesForSelectedList(forceRefresh = false)
             }
         }
     }
@@ -939,6 +971,339 @@ class ActivationViewModel(
     }
 
     /**
+     * Consulta as categorias reais de Séries sob demanda para a lista selecionada (Etapa 10.1).
+     */
+    fun loadSeriesCategoriesForSelectedList(forceRefresh: Boolean = false) {
+        val currentState = _uiState.value
+        val targetListId = currentState.selectedListId
+
+        if (!currentState.isOnlineConfirmed || currentState.credentials?.status != ActivationStatus.ACTIVE) {
+            _uiState.value = _uiState.value.copy(
+                seriesCategories = emptyList(),
+                selectedSeriesCategoryId = null,
+                isLoadingSeriesCategories = false,
+                seriesCategoriesErrorMessage = "Dispositivo não está ativo ou não foi verificado online"
+            )
+            return
+        }
+
+        if (targetListId.isNullOrBlank() || currentState.listSummaries.none { it.id == targetListId }) {
+            _uiState.value = _uiState.value.copy(
+                seriesCategories = emptyList(),
+                selectedSeriesCategoryId = null,
+                isLoadingSeriesCategories = false,
+                seriesCategoriesErrorMessage = "Nenhuma lista ativa selecionada"
+            )
+            return
+        }
+
+        if ((currentState.isLoadingSeriesCategories || currentState.seriesCategories.isNotEmpty()) && !forceRefresh) return
+
+        val requestId = seriesCategoriesRequestId.incrementAndGet()
+
+        _uiState.value = _uiState.value.copy(
+            isLoadingSeriesCategories = true,
+            seriesCategoriesErrorMessage = null,
+            seriesStreamsMap = if (forceRefresh) emptyMap() else currentState.seriesStreamsMap,
+            loadingSeriesCategoryIds = if (forceRefresh) emptySet() else currentState.loadingSeriesCategoryIds,
+            seriesStreamsErrorMap = if (forceRefresh) emptyMap() else currentState.seriesStreamsErrorMap,
+            selectedSeriesId = if (forceRefresh) null else currentState.selectedSeriesId,
+            allSeriesStreams = if (forceRefresh) emptyList() else currentState.allSeriesStreams,
+            hasLoadedAllSeriesStreams = if (forceRefresh) false else currentState.hasLoadedAllSeriesStreams,
+            isLoadingAllSeriesStreams = if (forceRefresh) false else currentState.isLoadingAllSeriesStreams,
+            allSeriesStreamsErrorMessage = if (forceRefresh) null else currentState.allSeriesStreamsErrorMessage
+        )
+
+        scope.launch(ioDispatcher) {
+            val result = repository.fetchSeriesCategoriesForList(targetListId)
+
+            val latestState = _uiState.value
+            if (requestId != seriesCategoriesRequestId.get() ||
+                latestState.selectedListId != targetListId ||
+                latestState.currentNavSection != AppNavSection.SERIES ||
+                !latestState.isOnlineConfirmed ||
+                latestState.credentials?.status != ActivationStatus.ACTIVE ||
+                latestState.listSummaries.none { it.id == targetListId }
+            ) {
+                return@launch
+            }
+
+            when (result) {
+                is SeriesCategoriesResult.Success -> {
+                    val firstCatId = result.categories.firstOrNull()?.id
+                    _uiState.value = _uiState.value.copy(
+                        seriesCategories = result.categories,
+                        selectedSeriesCategoryId = firstCatId,
+                        isLoadingSeriesCategories = false,
+                        seriesCategoriesErrorMessage = null
+                    )
+                }
+                is SeriesCategoriesResult.AuthError -> {
+                    _uiState.value = _uiState.value.copy(
+                        seriesCategories = emptyList(),
+                        selectedSeriesCategoryId = null,
+                        isLoadingSeriesCategories = false,
+                        seriesCategoriesErrorMessage = result.displayMessage
+                    )
+                }
+                is SeriesCategoriesResult.NetworkError -> {
+                    _uiState.value = _uiState.value.copy(
+                        seriesCategories = emptyList(),
+                        selectedSeriesCategoryId = null,
+                        isLoadingSeriesCategories = false,
+                        seriesCategoriesErrorMessage = result.displayMessage
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Consulta as Séries (action=get_series) sob demanda para a categoria especificada.
+     */
+    fun loadSeriesForCategory(
+        categoryId: String,
+        categoryName: String,
+        forceRefresh: Boolean = false
+    ) {
+        val currentState = _uiState.value
+        val targetListId = currentState.selectedListId
+
+        if (!currentState.isOnlineConfirmed || currentState.credentials?.status != ActivationStatus.ACTIVE) {
+            _uiState.value = _uiState.value.copy(
+                seriesStreamsErrorMap = currentState.seriesStreamsErrorMap + (categoryId to "Dispositivo não está ativo ou não foi verificado online"),
+                loadingSeriesCategoryIds = currentState.loadingSeriesCategoryIds - categoryId
+            )
+            return
+        }
+
+        if (targetListId.isNullOrBlank() || currentState.listSummaries.none { it.id == targetListId }) {
+            _uiState.value = _uiState.value.copy(
+                seriesStreamsErrorMap = currentState.seriesStreamsErrorMap + (categoryId to "Nenhuma lista ativa selecionada"),
+                loadingSeriesCategoryIds = currentState.loadingSeriesCategoryIds - categoryId
+            )
+            return
+        }
+
+        if (currentState.loadingSeriesCategoryIds.contains(categoryId)) return
+        if (!forceRefresh && currentState.seriesStreamsMap.containsKey(categoryId)) return
+
+        val requestId = nextSeriesStreamsRequestId(categoryId)
+
+        _uiState.value = _uiState.value.copy(
+            loadingSeriesCategoryIds = currentState.loadingSeriesCategoryIds + categoryId,
+            seriesStreamsErrorMap = currentState.seriesStreamsErrorMap - categoryId
+        )
+
+        scope.launch(ioDispatcher) {
+            val result = repository.fetchSeriesForCategory(targetListId, categoryId, categoryName)
+
+            val latestState = _uiState.value
+            val currentCounter = seriesStreamsRequestIdMap[categoryId]?.get() ?: 0L
+
+            if (requestId != currentCounter ||
+                latestState.selectedListId != targetListId ||
+                latestState.currentNavSection != AppNavSection.SERIES ||
+                !latestState.isOnlineConfirmed ||
+                latestState.credentials?.status != ActivationStatus.ACTIVE ||
+                latestState.listSummaries.none { it.id == targetListId }
+            ) {
+                if (requestId == currentCounter) {
+                    _uiState.value = _uiState.value.copy(
+                        loadingSeriesCategoryIds = _uiState.value.loadingSeriesCategoryIds - categoryId
+                    )
+                }
+                return@launch
+            }
+
+            when (result) {
+                is SeriesStreamsResult.Success -> {
+                    val isCurrentCat = _uiState.value.selectedSeriesCategoryId == categoryId
+                    val currentSeriesId = _uiState.value.selectedSeriesId
+
+                    val newSeriesId = if (isCurrentCat) {
+                        if (currentSeriesId != null && result.seriesList.any { it.seriesId == currentSeriesId }) {
+                            currentSeriesId
+                        } else {
+                            result.seriesList.firstOrNull()?.seriesId
+                        }
+                    } else {
+                        currentSeriesId
+                    }
+
+                    _uiState.value = _uiState.value.copy(
+                        seriesStreamsMap = _uiState.value.seriesStreamsMap + (categoryId to result.seriesList),
+                        loadingSeriesCategoryIds = _uiState.value.loadingSeriesCategoryIds - categoryId,
+                        seriesStreamsErrorMap = _uiState.value.seriesStreamsErrorMap - categoryId,
+                        selectedSeriesId = newSeriesId
+                    )
+                }
+                is SeriesStreamsResult.AuthError -> {
+                    _uiState.value = _uiState.value.copy(
+                        loadingSeriesCategoryIds = _uiState.value.loadingSeriesCategoryIds - categoryId,
+                        seriesStreamsErrorMap = _uiState.value.seriesStreamsErrorMap + (categoryId to result.displayMessage)
+                    )
+                }
+                is SeriesStreamsResult.NetworkError -> {
+                    _uiState.value = _uiState.value.copy(
+                        loadingSeriesCategoryIds = _uiState.value.loadingSeriesCategoryIds - categoryId,
+                        seriesStreamsErrorMap = _uiState.value.seriesStreamsErrorMap + (categoryId to result.displayMessage)
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Consulta o catálogo completo de Séries sob demanda para a lista selecionada.
+     */
+    fun loadAllSeriesForSelectedList(forceRefresh: Boolean = false) {
+        val currentState = _uiState.value
+        val targetListId = currentState.selectedListId
+
+        if (!currentState.isOnlineConfirmed || currentState.credentials?.status != ActivationStatus.ACTIVE) {
+            _uiState.value = _uiState.value.copy(
+                allSeriesStreams = emptyList(),
+                hasLoadedAllSeriesStreams = false,
+                isLoadingAllSeriesStreams = false,
+                allSeriesStreamsErrorMessage = "Dispositivo não está ativo ou não foi verificado online"
+            )
+            return
+        }
+
+        if (targetListId.isNullOrBlank() || currentState.listSummaries.none { it.id == targetListId }) {
+            _uiState.value = _uiState.value.copy(
+                allSeriesStreams = emptyList(),
+                hasLoadedAllSeriesStreams = false,
+                isLoadingAllSeriesStreams = false,
+                allSeriesStreamsErrorMessage = "Nenhuma lista ativa selecionada"
+            )
+            return
+        }
+
+        if (currentState.isLoadingAllSeriesStreams || (currentState.hasLoadedAllSeriesStreams && !forceRefresh)) return
+
+        val requestId = allSeriesStreamsRequestId.incrementAndGet()
+
+        _uiState.value = _uiState.value.copy(
+            isLoadingAllSeriesStreams = true,
+            allSeriesStreamsErrorMessage = null
+        )
+
+        scope.launch(ioDispatcher) {
+            val result = repository.fetchAllSeries(targetListId)
+
+            val latestState = _uiState.value
+            val isRequestCurrent = requestId == allSeriesStreamsRequestId.get()
+
+            if (!isRequestCurrent ||
+                latestState.selectedListId != targetListId ||
+                latestState.currentNavSection != AppNavSection.SERIES ||
+                !latestState.isOnlineConfirmed ||
+                latestState.credentials?.status != ActivationStatus.ACTIVE ||
+                latestState.listSummaries.none { it.id == targetListId }
+            ) {
+                if (isRequestCurrent) {
+                    _uiState.value = _uiState.value.copy(isLoadingAllSeriesStreams = false)
+                }
+                return@launch
+            }
+
+            when (result) {
+                is SeriesStreamsResult.Success -> {
+                    val seriesByCat = result.seriesList.groupBy { it.categoryId }
+                    val currentMap = _uiState.value.seriesStreamsMap
+                    val updatedMap = currentMap + seriesByCat.filterKeys { it.isNotBlank() }
+
+                    _uiState.value = _uiState.value.copy(
+                        allSeriesStreams = result.seriesList,
+                        hasLoadedAllSeriesStreams = true,
+                        seriesStreamsMap = updatedMap,
+                        isLoadingAllSeriesStreams = false,
+                        allSeriesStreamsErrorMessage = null
+                    )
+                }
+                is SeriesStreamsResult.AuthError -> {
+                    _uiState.value = _uiState.value.copy(
+                        allSeriesStreams = emptyList(),
+                        hasLoadedAllSeriesStreams = false,
+                        isLoadingAllSeriesStreams = false,
+                        allSeriesStreamsErrorMessage = result.displayMessage
+                    )
+                }
+                is SeriesStreamsResult.NetworkError -> {
+                    _uiState.value = _uiState.value.copy(
+                        allSeriesStreams = emptyList(),
+                        hasLoadedAllSeriesStreams = false,
+                        isLoadingAllSeriesStreams = false,
+                        allSeriesStreamsErrorMessage = result.displayMessage
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Seleciona uma categoria de Séries e carrega suas séries sob demanda.
+     */
+    fun selectSeriesCategory(categoryId: String) {
+        val catObj = _uiState.value.seriesCategories.firstOrNull { it.id == categoryId }
+        if (catObj != null) {
+            val cachedSeries = _uiState.value.seriesStreamsMap[categoryId]
+            val newSelectedSeriesId = cachedSeries?.firstOrNull()?.seriesId
+
+            _uiState.value = _uiState.value.copy(
+                selectedSeriesCategoryId = categoryId,
+                selectedSeriesId = newSelectedSeriesId
+            )
+            loadSeriesForCategory(categoryId = catObj.id, categoryName = catObj.name)
+        }
+    }
+
+    /**
+     * Seleciona uma série do catálogo para a próxima etapa (preparando o estado de seleção).
+     */
+    fun selectSeries(seriesId: String) {
+        val currentCatId = _uiState.value.selectedSeriesCategoryId
+        val currentCatSeries = currentCatId?.let { _uiState.value.seriesStreamsMap[it] } ?: emptyList()
+        val allSeries = _uiState.value.allSeriesStreams
+
+        val seriesExists = currentCatSeries.any { it.seriesId == seriesId } ||
+                allSeries.any { it.seriesId == seriesId }
+
+        if (seriesExists) {
+            _uiState.value = _uiState.value.copy(selectedSeriesId = seriesId)
+        }
+    }
+
+    /**
+     * Atualiza a busca por nome de série.
+     */
+    fun updateSeriesSearchQuery(query: String) {
+        val previousQueryWasActive = _uiState.value.seriesSearchQuery.trim().isNotEmpty()
+        val newQueryIsBlank = query.trim().isEmpty()
+
+        val nextSelectedSeriesId = if (previousQueryWasActive && newQueryIsBlank) {
+            val currentCatId = _uiState.value.selectedSeriesCategoryId
+            val currentCatSeries = currentCatId?.let { _uiState.value.seriesStreamsMap[it] } ?: emptyList()
+            val currentSeriesBelongsToCat = currentCatSeries.any { it.seriesId == _uiState.value.selectedSeriesId }
+
+            if (currentSeriesBelongsToCat) {
+                _uiState.value.selectedSeriesId
+            } else {
+                currentCatSeries.firstOrNull()?.seriesId
+            }
+        } else {
+            _uiState.value.selectedSeriesId
+        }
+
+        _uiState.value = _uiState.value.copy(
+            seriesSearchQuery = query,
+            selectedSeriesId = nextSelectedSeriesId
+        )
+    }
+
+    /**
      * Consulta o EPG curto (programa atual e próximo) para o streamId especificado.
      * Implementa cache em memória com validade de 15 minutos e cancelamento de requisições obsoletas.
      */
@@ -1121,6 +1486,19 @@ class ActivationViewModel(
                 vodDetailsMap = if (isNewList) emptyMap() else _uiState.value.vodDetailsMap,
                 isViewingVodDetails = if (isNewList) false else _uiState.value.isViewingVodDetails,
                 isPlayingVodMovie = if (isNewList) false else _uiState.value.isPlayingVodMovie,
+                seriesCategories = if (isNewList) emptyList() else _uiState.value.seriesCategories,
+                selectedSeriesCategoryId = if (isNewList) null else _uiState.value.selectedSeriesCategoryId,
+                seriesCategoriesErrorMessage = if (isNewList) null else _uiState.value.seriesCategoriesErrorMessage,
+                isLoadingSeriesCategories = if (isNewList) false else _uiState.value.isLoadingSeriesCategories,
+                seriesStreamsMap = if (isNewList) emptyMap() else _uiState.value.seriesStreamsMap,
+                loadingSeriesCategoryIds = if (isNewList) emptySet() else _uiState.value.loadingSeriesCategoryIds,
+                seriesStreamsErrorMap = if (isNewList) emptyMap() else _uiState.value.seriesStreamsErrorMap,
+                selectedSeriesId = if (isNewList) null else _uiState.value.selectedSeriesId,
+                seriesSearchQuery = if (isNewList) "" else _uiState.value.seriesSearchQuery,
+                allSeriesStreams = if (isNewList) emptyList() else _uiState.value.allSeriesStreams,
+                hasLoadedAllSeriesStreams = if (isNewList) false else _uiState.value.hasLoadedAllSeriesStreams,
+                isLoadingAllSeriesStreams = if (isNewList) false else _uiState.value.isLoadingAllSeriesStreams,
+                allSeriesStreamsErrorMessage = if (isNewList) null else _uiState.value.allSeriesStreamsErrorMessage,
                 isFullscreen = false
             )
         }
@@ -1167,6 +1545,18 @@ class ActivationViewModel(
             vodDetailsMap = emptyMap(),
             isViewingVodDetails = false,
             isPlayingVodMovie = false,
+            seriesCategories = emptyList(),
+            selectedSeriesCategoryId = null,
+            isLoadingSeriesCategories = false,
+            seriesStreamsMap = emptyMap(),
+            loadingSeriesCategoryIds = emptySet(),
+            seriesStreamsErrorMap = emptyMap(),
+            selectedSeriesId = null,
+            seriesSearchQuery = "",
+            allSeriesStreams = emptyList(),
+            hasLoadedAllSeriesStreams = false,
+            isLoadingAllSeriesStreams = false,
+            allSeriesStreamsErrorMessage = null,
             isFullscreen = false
         )
     }
@@ -1272,6 +1662,19 @@ class ActivationViewModel(
                     vodDetailsMap = if (listChangedOrRemoved) emptyMap() else _uiState.value.vodDetailsMap,
                     isViewingVodDetails = if (listChangedOrRemoved) false else _uiState.value.isViewingVodDetails,
                     isPlayingVodMovie = if (listChangedOrRemoved) false else _uiState.value.isPlayingVodMovie,
+                    seriesCategories = if (listChangedOrRemoved) emptyList() else _uiState.value.seriesCategories,
+                    selectedSeriesCategoryId = if (listChangedOrRemoved) null else _uiState.value.selectedSeriesCategoryId,
+                    seriesCategoriesErrorMessage = if (listChangedOrRemoved) null else _uiState.value.seriesCategoriesErrorMessage,
+                    isLoadingSeriesCategories = if (listChangedOrRemoved) false else _uiState.value.isLoadingSeriesCategories,
+                    seriesStreamsMap = if (listChangedOrRemoved) emptyMap() else _uiState.value.seriesStreamsMap,
+                    loadingSeriesCategoryIds = if (listChangedOrRemoved) emptySet() else _uiState.value.loadingSeriesCategoryIds,
+                    seriesStreamsErrorMap = if (listChangedOrRemoved) emptyMap() else _uiState.value.seriesStreamsErrorMap,
+                    selectedSeriesId = if (listChangedOrRemoved) null else _uiState.value.selectedSeriesId,
+                    seriesSearchQuery = if (listChangedOrRemoved) "" else _uiState.value.seriesSearchQuery,
+                    allSeriesStreams = if (listChangedOrRemoved) emptyList() else _uiState.value.allSeriesStreams,
+                    hasLoadedAllSeriesStreams = if (listChangedOrRemoved) false else _uiState.value.hasLoadedAllSeriesStreams,
+                    isLoadingAllSeriesStreams = if (listChangedOrRemoved) false else _uiState.value.isLoadingAllSeriesStreams,
+                    allSeriesStreamsErrorMessage = if (listChangedOrRemoved) null else _uiState.value.allSeriesStreamsErrorMessage,
                     networkErrorMessage = null,
                     listErrorMessage = checkResult.listErrorMessage,
                     isFullscreen = if (listChangedOrRemoved) false else _uiState.value.isFullscreen
@@ -1317,6 +1720,18 @@ class ActivationViewModel(
                     vodDetailsMap = emptyMap(),
                     isViewingVodDetails = false,
                     isPlayingVodMovie = false,
+                    seriesCategories = emptyList(),
+                    selectedSeriesCategoryId = null,
+                    isLoadingSeriesCategories = false,
+                    seriesStreamsMap = emptyMap(),
+                    loadingSeriesCategoryIds = emptySet(),
+                    seriesStreamsErrorMap = emptyMap(),
+                    selectedSeriesId = null,
+                    seriesSearchQuery = "",
+                    allSeriesStreams = emptyList(),
+                    hasLoadedAllSeriesStreams = false,
+                    isLoadingAllSeriesStreams = false,
+                    allSeriesStreamsErrorMessage = null,
                     networkErrorMessage = checkResult.displayMessage,
                     listErrorMessage = null,
                     isFullscreen = false

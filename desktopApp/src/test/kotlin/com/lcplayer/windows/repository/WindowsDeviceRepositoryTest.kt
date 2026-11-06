@@ -6,6 +6,8 @@ import com.lcplayer.windows.model.DeviceListModel
 import com.lcplayer.windows.model.ListStatus
 import com.lcplayer.windows.model.LiveCategoriesResult
 import com.lcplayer.windows.model.LiveStreamsResult
+import com.lcplayer.windows.model.SeriesCategoriesResult
+import com.lcplayer.windows.model.SeriesStreamsResult
 import com.lcplayer.windows.model.ShortEpgFetchResult
 import com.lcplayer.windows.model.VodCategoriesResult
 import com.lcplayer.windows.model.VodDetailsResult
@@ -1167,5 +1169,117 @@ class WindowsDeviceRepositoryTest {
         val playbackUrl = repository.getVodStreamPlaybackUrl("101", "501", "mkv")
         assertNotNull(playbackUrl)
         assertEquals("$serverUrl/movie/usr_vod/pwd_vod/501.mkv", playbackUrl)
+    }
+
+    // --- TESTES DA ETAPA 10.1: REPOSITÓRIO SÉRIES ---
+
+    @Test
+    fun testFetchSeriesCategoriesForActiveListSuccess() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Teste",
+              "dns": "$serverUrl",
+              "username": "usr101",
+              "password": "pwd101",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        val seriesCategoriesJson = """
+        [
+          {"category_id": "10", "category_name": "Drama"},
+          {"category_id": "20", "category_name": "Sci-Fi"}
+        ]
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(seriesCategoriesJson)
+        )
+
+        val seriesCatResult = repository.fetchSeriesCategoriesForList("101")
+
+        assertTrue(seriesCatResult is SeriesCategoriesResult.Success)
+        assertEquals(2, seriesCatResult.categories.size)
+        assertEquals("10", seriesCatResult.categories[0].id)
+        assertEquals("Drama", seriesCatResult.categories[0].name)
+    }
+
+    @Test
+    fun testFetchSeriesForCategorySuccess() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Teste",
+              "dns": "$serverUrl",
+              "username": "usr101",
+              "password": "pwd101",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        val seriesJson = """
+        [
+          {"series_id": "801", "name": "Breaking Bad", "category_id": "10", "genre": "Crime, Drama"}
+        ]
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(seriesJson)
+        )
+
+        val seriesResult = repository.fetchSeriesForCategory("101", "10", "Drama")
+
+        assertTrue(seriesResult is SeriesStreamsResult.Success)
+        assertEquals("10", seriesResult.categoryId)
+        assertEquals(1, seriesResult.seriesList.size)
+        assertEquals("801", seriesResult.seriesList[0].seriesId)
+        assertEquals("Breaking Bad", seriesResult.seriesList[0].name)
     }
 }

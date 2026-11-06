@@ -57,6 +57,7 @@ import com.lcplayer.windows.ui.AppNavSection
 import com.lcplayer.windows.ui.DeviceListsScreen
 import com.lcplayer.windows.ui.HomeScreen
 import com.lcplayer.windows.ui.LiveTvScreen
+import com.lcplayer.windows.ui.SeriesCatalogScreen
 import com.lcplayer.windows.ui.VodMoviesScreen
 import com.lcplayer.windows.ui.theme.LCPlayerTheme
 import com.lcplayer.windows.ui.theme.StatusErrorText
@@ -293,6 +294,19 @@ private fun MainAppContent(
                         onUpdateSearchQuery = { query -> viewModel.updateVodSearchQuery(query) },
                         onRefreshCategoryStreams = { catId, catName -> viewModel.loadVodStreamsForCategory(catId, catName, forceRefresh = true) },
                         onLoadAllVodStreams = { forceRefresh -> viewModel.loadAllVodStreamsForSelectedList(forceRefresh) },
+                        onReturnToLists = onReturnToListsFromHome
+                    )
+                }
+                AppNavSection.SERIES -> {
+                    SeriesCatalogScreen(
+                        uiState = uiState,
+                        onOpenNavSection = onOpenNavSection,
+                        onSelectCategory = { catId -> viewModel.selectSeriesCategory(catId) },
+                        onRefreshCategories = { viewModel.loadSeriesCategoriesForSelectedList(forceRefresh = true) },
+                        onSelectSeries = { seriesId -> viewModel.selectSeries(seriesId) },
+                        onUpdateSearchQuery = { query -> viewModel.updateSeriesSearchQuery(query) },
+                        onRefreshCategorySeries = { catId, catName -> viewModel.loadSeriesForCategory(catId, catName, forceRefresh = true) },
+                        onLoadAllSeries = { forceRefresh -> viewModel.loadAllSeriesForSelectedList(forceRefresh) },
                         onReturnToLists = onReturnToListsFromHome
                     )
                 }

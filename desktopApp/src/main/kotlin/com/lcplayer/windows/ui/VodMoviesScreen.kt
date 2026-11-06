@@ -290,7 +290,7 @@ fun VodMoviesScreen(
                                         selectedNavItem = TvSideNavItem.VOD
                                     }
                                 }
-                                TvSideNavItem.SERIES -> infoNoticeMessage = "Seção em breve: Séries"
+                                TvSideNavItem.SERIES -> onOpenNavSection(AppNavSection.SERIES)
                                 TvSideNavItem.REFRESH -> {
                                     if (!uiState.isLoadingVodCategories) {
                                         onRefreshCategories()
