@@ -17,21 +17,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,7 +47,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,11 +82,10 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     var showCredentialsModal by remember { mutableStateOf(false) }
-    var selectedNavItem by remember { mutableStateOf<TvSideNavItem>(TvSideNavItem.HOME) }
+    var selectedNavItem by remember { mutableStateOf(TvSideNavItem.HOME) }
     var infoNoticeMessage by remember { mutableStateOf<String?>(null) }
 
     val activeListSummary = uiState.listSummaries.firstOrNull { it.id == uiState.selectedListId }
-        ?: uiState.listSummaries.firstOrNull()
 
     LaunchedEffect(infoNoticeMessage) {
         if (infoNoticeMessage != null) {
@@ -110,14 +107,14 @@ fun HomeScreen(
                 )
             )
     ) {
-        // Brilho decorativo ambiente azul
+        // Brilho decorativo ambiente azul no canto superior direito
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .size(450.dp)
+                .size(400.dp)
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(Color(0x180084FF), Color.Transparent)
+                        colors = listOf(Color(0x1A0084FF), Color.Transparent)
                     )
                 )
         )
@@ -136,7 +133,7 @@ fun HomeScreen(
                             onOpenNavSection(AppNavSection.LIVE_TV)
                         }
                         TvSideNavItem.VOD -> {
-                            infoNoticeMessage = "Seção em breve: Filmes VOD"
+                            onOpenNavSection(AppNavSection.VOD)
                         }
                         TvSideNavItem.SERIES -> {
                             infoNoticeMessage = "Seção em breve: Séries"
@@ -158,9 +155,8 @@ fun HomeScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .verticalScroll(rememberScrollState())
                     .padding(start = 24.dp, top = 20.dp, end = 28.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 CompactCategoriesHeaderBar(
                     listTitle = activeListSummary?.title ?: "LC Player",
@@ -289,7 +285,7 @@ internal fun TvSideNavRail(
         )
 
         TvSideNavButton(
-            label = "TV Online",
+            label = "TV Ao Vivo",
             icon = Icons.Default.Tv,
             isSelected = selectedItem == TvSideNavItem.LIVE,
             isExpanded = isHovered,
@@ -452,95 +448,63 @@ internal fun CompactCategoriesHeaderBar(
                     letterSpacing = 0.5.sp
                 )
 
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(TvSurfaceVariant)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Surface(
+                    color = TvSurfaceVariant,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.clickable { onReturnToLists() }
                 ) {
                     Text(
-                        text = "Windows",
+                        text = "◄ Minhas Listas",
                         color = TvSecondaryBlue,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
 
-            // Lado Direito: Ações e Relógio/Data
+            // Data, hora e botão de credenciais do aparelho
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Botão Trocar Sinal
-                OutlinedButton(
-                    onClick = onReturnToLists,
-                    modifier = Modifier.border(1.dp, TvPrimaryBlue.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = currentTimeText,
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = currentDateText,
+                        color = TvTextSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+
+                IconButton(
+                    onClick = onShowDeviceCredentials,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .background(TvSurfaceVariant, CircleShape)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.SwapHoriz,
-                        contentDescription = "Trocar de Lista",
+                        imageVector = Icons.Default.Info,
+                        contentDescription = "Credenciais do Dispositivo",
                         tint = TvSecondaryBlue,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(20.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Trocar Sinal",
-                        color = TvSecondaryBlue,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                // Botão Dados do Dispositivo
-                Surface(
-                    onClick = onShowDeviceCredentials,
-                    color = TvSurfaceVariant,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
-                ) {
-                    Text(
-                        text = "Dispositivo",
-                        color = TvSecondaryBlue,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                    )
-                }
-
-                // Relógio e Data Monospace
-                Column(horizontalAlignment = Alignment.End) {
-                    if (currentTimeText.isNotBlank()) {
-                        Text(
-                            text = currentTimeText,
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-
-                    if (currentDateText.isNotBlank()) {
-                        Text(
-                            text = currentDateText,
-                            color = TvTextSecondary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
                 }
             }
         }
 
-        // Subcabeçalho de Contexto (Servidor • Lista • Status)
         Text(
             text = displayServerInfo,
             color = TvTextSecondary,
             fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            fontWeight = FontWeight.Medium
         )
     }
 }

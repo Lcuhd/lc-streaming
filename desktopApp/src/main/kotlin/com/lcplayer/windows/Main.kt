@@ -57,6 +57,7 @@ import com.lcplayer.windows.ui.AppNavSection
 import com.lcplayer.windows.ui.DeviceListsScreen
 import com.lcplayer.windows.ui.HomeScreen
 import com.lcplayer.windows.ui.LiveTvScreen
+import com.lcplayer.windows.ui.VodMoviesScreen
 import com.lcplayer.windows.ui.theme.LCPlayerTheme
 import com.lcplayer.windows.ui.theme.StatusErrorText
 import com.lcplayer.windows.ui.theme.TvSecondaryBlue
@@ -118,6 +119,7 @@ fun main() = application {
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     MainAppContent(
                         uiState = uiState,
+                        viewModel = viewModel,
                         onCheckStatusOnline = { viewModel.checkStatusOnline() },
                         onRetryLoad = { viewModel.initialize() },
                         onSelectListAndOpenHome = { listId -> viewModel.selectListAndOpenHome(listId) },
@@ -238,6 +240,7 @@ private fun FrameWindowScope.CustomTitleBar(
 @Composable
 private fun MainAppContent(
     uiState: ActivationUiState,
+    viewModel: ActivationViewModel,
     onCheckStatusOnline: () -> Unit,
     onRetryLoad: () -> Unit,
     onSelectListAndOpenHome: (String) -> Unit,
@@ -272,6 +275,20 @@ private fun MainAppContent(
                         onLoadAllLiveStreams = onLoadAllLiveStreams,
                         onResolvePlaybackUrl = onResolvePlaybackUrl,
                         onToggleFullscreen = onToggleFullscreen,
+                        onReturnToLists = onReturnToListsFromHome
+                    )
+                }
+                AppNavSection.VOD -> {
+                    VodMoviesScreen(
+                        uiState = uiState,
+                        onOpenNavSection = onOpenNavSection,
+                        onSelectCategory = { catId -> viewModel.selectVodCategory(catId) },
+                        onRefreshCategories = { viewModel.loadVodCategoriesForSelectedList(forceRefresh = true) },
+                        onSelectMovieAndShowDetails = { streamId -> viewModel.selectVodMovieAndShowDetails(streamId) },
+                        onCloseDetailsAndReturnToCatalog = { viewModel.closeVodDetailsAndReturnToCatalog() },
+                        onUpdateSearchQuery = { query -> viewModel.updateVodSearchQuery(query) },
+                        onRefreshCategoryStreams = { catId, catName -> viewModel.loadVodStreamsForCategory(catId, catName, forceRefresh = true) },
+                        onLoadAllVodStreams = { forceRefresh -> viewModel.loadAllVodStreamsForSelectedList(forceRefresh) },
                         onReturnToLists = onReturnToListsFromHome
                     )
                 }

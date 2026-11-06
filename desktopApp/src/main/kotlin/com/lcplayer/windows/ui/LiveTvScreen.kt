@@ -231,7 +231,7 @@ fun LiveTvScreen(
                                     selectedNavItem = TvSideNavItem.LIVE
                                 }
                                 TvSideNavItem.VOD -> {
-                                    infoNoticeMessage = "Seção em breve: Filmes VOD"
+                                    onOpenNavSection(AppNavSection.VOD)
                                 }
                                 TvSideNavItem.SERIES -> {
                                     infoNoticeMessage = "Seção em breve: Séries"

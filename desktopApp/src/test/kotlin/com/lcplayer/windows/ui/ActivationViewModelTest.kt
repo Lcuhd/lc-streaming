@@ -2012,4 +2012,158 @@ class ActivationViewModelTest {
             assertEquals(reqCountAfterFirst, mockWebServer.requestCount, "A segunda chamada de EPG deve utilizar o cache em memória")
         }
     }
+
+    // --- TESTES DA ETAPA 9.1: INTEGRAÇÃO VOD (FILMES) NO VIEWMODEL ---
+
+    @Test
+    fun testLoadVodCategoriesForSelectedListPopulatesUiState() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "1", "category_name": "Ação"}, {"category_id": "2", "category_name": "Comédia"}]""")
+            )
+
+            viewModel.openNavSection(AppNavSection.VOD)
+
+            val state = viewModel.uiState.value
+            assertEquals(AppNavSection.VOD, state.currentNavSection)
+            assertEquals(2, state.vodCategories.size)
+            assertEquals("1", state.selectedVodCategoryId)
+            assertEquals("Ação", state.vodCategories[0].name)
+        }
+    }
+
+    @Test
+    fun testLoadVodStreamsForCategoryPopulatesUiState() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "1", "category_name": "Ação"}]""")
+            )
+
+            viewModel.openNavSection(AppNavSection.VOD)
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"stream_id": "501", "name": "Matrix", "category_id": "1"}]""")
+            )
+
+            viewModel.loadVodStreamsForCategory("1", "Ação")
+
+            val state = viewModel.uiState.value
+            val movies = state.vodStreamsMap["1"]
+            assertNotNull(movies)
+            assertEquals(1, movies.size)
+            assertEquals("501", movies[0].streamId)
+            assertEquals("Matrix", movies[0].name)
+        }
+    }
+
+    @Test
+    fun testSelectVodMovieAndShowDetailsNavigatesToDetailsAndLoadsVodInfo() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "1", "category_name": "Ação"}]""")
+            )
+            viewModel.openNavSection(AppNavSection.VOD)
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"stream_id": "501", "name": "Matrix", "category_id": "1"}]""")
+            )
+            viewModel.loadVodStreamsForCategory("1", "Ação")
+
+            // Enfileira resposta para get_vod_info vod_id=501
+            val infoJson = """
+            {
+              "info": {
+                "name": "Matrix",
+                "plot": "Neo descobre a verdade sobre a realidade.",
+                "director": "Wachowskis",
+                "rating": "8.7"
+              }
+            }
+            """.trimIndent()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(infoJson)
+            )
+
+            viewModel.selectVodMovieAndShowDetails("501")
+
+            val state = viewModel.uiState.value
+            assertTrue(state.isViewingVodDetails)
+            assertEquals("501", state.selectedVodStreamId)
+
+            val details = state.vodDetailsMap["501"]
+            assertNotNull(details)
+            assertEquals("Matrix", details.title)
+            assertEquals("Neo descobre a verdade sobre a realidade.", details.plot)
+
+            // Retorna ao catálogo de filmes e valida que a visualização de detalhes é fechada preservando o catálogo
+            viewModel.closeVodDetailsAndReturnToCatalog()
+            assertFalse(viewModel.uiState.value.isViewingVodDetails)
+            assertEquals("501", viewModel.uiState.value.selectedVodStreamId)
+        }
+    }
 }

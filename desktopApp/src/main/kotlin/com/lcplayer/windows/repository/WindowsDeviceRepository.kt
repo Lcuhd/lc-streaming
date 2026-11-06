@@ -9,12 +9,16 @@ import com.lcplayer.windows.model.ListStatus
 import com.lcplayer.windows.model.LiveCategoriesResult
 import com.lcplayer.windows.model.LiveStreamsResult
 import com.lcplayer.windows.model.ShortEpgFetchResult
+import com.lcplayer.windows.model.VodCategoriesResult
+import com.lcplayer.windows.model.VodDetailsResult
+import com.lcplayer.windows.model.VodStreamsResult
 import com.lcplayer.windows.model.toSummary
 import com.lcplayer.windows.network.WindowsLcAdminApiClient
 import com.lcplayer.windows.network.WindowsLcAdminListsResponse
 import com.lcplayer.windows.network.WindowsLcAdminResponse
 import com.lcplayer.windows.network.XtreamEpgClient
 import com.lcplayer.windows.network.XtreamLiveClient
+import com.lcplayer.windows.network.XtreamVodClient
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -44,7 +48,7 @@ sealed class DeviceCheckResult {
 /**
  * Repositório responsável por gerenciar a identidade persistente do dispositivo no Windows
  * e efetuar a verificação coordenada de status, carregamento de listas na API do LC Admin
- * e consulta de conteúdos de TV ao vivo e EPG na API do Xtream.
+ * e consulta de conteúdos de TV ao vivo, EPG e Filmes (VOD) na API do Xtream.
  *
  * Diretrizes de arquitetura e segurança:
  * 1. FLUXO CENTRALIZADO DE VERIFICAÇÃO:
@@ -56,7 +60,7 @@ sealed class DeviceCheckResult {
  *      exclusivamente em memória dentro da camada do repositório para listas com status ACTIVE.
  *    - Listas com status bloqueado ou vencido NÃO mantêm credenciais armazenadas na memória.
  *    - Resolve DNS, username e password exclusivamente no repositório ao realizar chamadas Xtream.
- *    - Expõe para a UI e ViewModel estritamente metadados seguros através de DeviceListSummary, LiveCategoriesResult, LiveStreamsResult e ShortEpgFetchResult.
+ *    - Expõe para a UI e ViewModel estritamente metadados seguros através de DeviceListSummary, LiveCategoriesResult, LiveStreamsResult, ShortEpgFetchResult, VodCategoriesResult, VodStreamsResult e VodDetailsResult.
  * 3. IDENTIFICAÇÃO E AUTORIZAÇÃO ESTRITA DE LISTAS:
  *    - Exige um ID não vazio estrito para consultas de conteúdo Xtream.
  *    - Rejeita consultas se a lista não existir em memória, estiver inativa/bloqueada ou sem credenciais.
@@ -70,6 +74,7 @@ class WindowsDeviceRepository(
     private val apiClient: WindowsLcAdminApiClient = WindowsLcAdminApiClient(),
     private val xtreamLiveClient: XtreamLiveClient = XtreamLiveClient(),
     private val xtreamEpgClient: XtreamEpgClient = XtreamEpgClient(),
+    private val xtreamVodClient: XtreamVodClient = XtreamVodClient(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
@@ -173,7 +178,7 @@ class WindowsDeviceRepository(
     }
 
     /**
-     * Apenas para testes e inspeção da camada de repositório (NÃO exposto para a UI).
+     * Apenas para testes e inspeção da camada de dados (NÃO exposto para a UI).
      */
     internal fun getInMemoryLists(): List<DeviceListModel> = inMemoryLists
 
@@ -392,6 +397,178 @@ class WindowsDeviceRepository(
             username = targetList.username,
             password = targetList.password,
             streamId = streamId
+        )
+    }
+
+    /**
+     * Consulta as categorias de Filmes (VOD) da lista especificada em 'get_vod_categories'.
+     * Exige um ID de lista não vazio e valida a autorização antes e após a requisição.
+     */
+    suspend fun fetchVodCategoriesForList(listId: String): VodCategoriesResult = withContext(ioDispatcher) {
+        if (listId.isBlank()) {
+            return@withContext VodCategoriesResult.AuthError(
+                displayMessage = "Identificador de lista não fornecido"
+            )
+        }
+
+        val targetList = inMemoryLists.firstOrNull { it.id == listId }
+            ?: return@withContext VodCategoriesResult.AuthError(
+                displayMessage = "Lista selecionada não encontrada ou não autorizada"
+            )
+
+        if (targetList.status != ListStatus.ACTIVE) {
+            return@withContext VodCategoriesResult.AuthError(
+                displayMessage = "Lista selecionada não está ativa"
+            )
+        }
+
+        if (targetList.dns.isBlank() || targetList.username.isBlank() || targetList.password.isBlank()) {
+            return@withContext VodCategoriesResult.AuthError(
+                displayMessage = "Credenciais da lista incompletas"
+            )
+        }
+
+        val result = xtreamVodClient.fetchVodCategories(
+            dns = targetList.dns,
+            username = targetList.username,
+            password = targetList.password
+        )
+
+        val isStillAuthorized = inMemoryLists.any { it.id == listId && it.status == ListStatus.ACTIVE }
+        if (!isStillAuthorized) {
+            return@withContext VodCategoriesResult.AuthError(
+                displayMessage = "Autorização da lista foi revogada durante a consulta"
+            )
+        }
+
+        result
+    }
+
+    /**
+     * Consulta os Filmes VOD da categoria especificada na lista informada.
+     */
+    suspend fun fetchVodStreamsForCategory(
+        listId: String,
+        categoryId: String,
+        categoryName: String
+    ): VodStreamsResult = withContext(ioDispatcher) {
+        if (listId.isBlank()) {
+            return@withContext VodStreamsResult.AuthError(
+                displayMessage = "Identificador de lista não fornecido",
+                categoryId = categoryId
+            )
+        }
+
+        val targetList = inMemoryLists.firstOrNull { it.id == listId }
+            ?: return@withContext VodStreamsResult.AuthError(
+                displayMessage = "Lista selecionada não encontrada ou não autorizada",
+                categoryId = categoryId
+            )
+
+        if (targetList.status != ListStatus.ACTIVE) {
+            return@withContext VodStreamsResult.AuthError(
+                displayMessage = "Lista selecionada não está ativa",
+                categoryId = categoryId
+            )
+        }
+
+        if (targetList.dns.isBlank() || targetList.username.isBlank() || targetList.password.isBlank()) {
+            return@withContext VodStreamsResult.AuthError(
+                displayMessage = "Credenciais da lista incompletas",
+                categoryId = categoryId
+            )
+        }
+
+        val result = xtreamVodClient.fetchVodStreamsForCategory(
+            dns = targetList.dns,
+            username = targetList.username,
+            password = targetList.password,
+            categoryId = categoryId,
+            categoryName = categoryName
+        )
+
+        val isStillAuthorized = inMemoryLists.any { it.id == listId && it.status == ListStatus.ACTIVE }
+        if (!isStillAuthorized) {
+            return@withContext VodStreamsResult.AuthError(
+                displayMessage = "Autorização da lista foi revogada durante a consulta",
+                categoryId = categoryId
+            )
+        }
+
+        result
+    }
+
+    /**
+     * Consulta o catálogo completo de Filmes (VOD) da lista especificada sem filtro de categoria.
+     */
+    suspend fun fetchAllVodStreams(listId: String): VodStreamsResult = withContext(ioDispatcher) {
+        if (listId.isBlank()) {
+            return@withContext VodStreamsResult.AuthError(
+                displayMessage = "Identificador de lista não fornecido",
+                categoryId = "ALL"
+            )
+        }
+
+        val targetList = inMemoryLists.firstOrNull { it.id == listId }
+            ?: return@withContext VodStreamsResult.AuthError(
+                displayMessage = "Lista selecionada não encontrada ou não autorizada",
+                categoryId = "ALL"
+            )
+
+        if (targetList.status != ListStatus.ACTIVE) {
+            return@withContext VodStreamsResult.AuthError(
+                displayMessage = "Lista selecionada não está ativa",
+                categoryId = "ALL"
+            )
+        }
+
+        if (targetList.dns.isBlank() || targetList.username.isBlank() || targetList.password.isBlank()) {
+            return@withContext VodStreamsResult.AuthError(
+                displayMessage = "Credenciais da lista incompletas",
+                categoryId = "ALL"
+            )
+        }
+
+        val result = xtreamVodClient.fetchAllVodStreams(
+            dns = targetList.dns,
+            username = targetList.username,
+            password = targetList.password
+        )
+
+        val isStillAuthorized = inMemoryLists.any { it.id == listId && it.status == ListStatus.ACTIVE }
+        if (!isStillAuthorized) {
+            return@withContext VodStreamsResult.AuthError(
+                displayMessage = "Autorização da lista foi revogada durante a consulta",
+                categoryId = "ALL"
+            )
+        }
+
+        result
+    }
+
+    /**
+     * Consulta os detalhes completos de um Filme VOD (action=get_vod_info) na lista ativamente selecionada.
+     */
+    suspend fun fetchVodDetailsForMovie(
+        listId: String,
+        vodId: String
+    ): VodDetailsResult = withContext(ioDispatcher) {
+        if (listId.isBlank() || vodId.isBlank()) {
+            return@withContext VodDetailsResult.Error("Identificador de lista ou filme não fornecido")
+        }
+
+        val targetList = inMemoryLists.firstOrNull { it.id == listId && it.status == ListStatus.ACTIVE }
+            ?: return@withContext VodDetailsResult.Error("Lista selecionada não encontrada ou não autorizada")
+
+        if (targetList.dns.isBlank() || targetList.username.isBlank() || targetList.password.isBlank()) {
+            return@withContext VodDetailsResult.Error("Credenciais da lista incompletas")
+        }
+
+        xtreamVodClient.fetchVodDetails(
+            dns = targetList.dns,
+            username = targetList.username,
+            password = targetList.password,
+            vodId = vodId
         )
     }
 

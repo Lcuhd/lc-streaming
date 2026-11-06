@@ -10,6 +10,11 @@ import com.lcplayer.windows.model.LiveStreamChannelSummary
 import com.lcplayer.windows.model.LiveStreamsResult
 import com.lcplayer.windows.model.ShortEpgFetchResult
 import com.lcplayer.windows.model.ShortEpgState
+import com.lcplayer.windows.model.VodCategoriesResult
+import com.lcplayer.windows.model.VodDetails
+import com.lcplayer.windows.model.VodDetailsResult
+import com.lcplayer.windows.model.VodMovie
+import com.lcplayer.windows.model.VodStreamsResult
 import com.lcplayer.windows.model.XtreamCategorySummary
 import com.lcplayer.windows.repository.DeviceCheckResult
 import com.lcplayer.windows.repository.WindowsDeviceRepository
@@ -56,6 +61,25 @@ data class ActivationUiState(
     val allLiveStreamsErrorMessage: String? = null,
     // --- Mapeamento de EPG curto por stream_id (Etapa 8.2 / 8.3) ---
     val channelEpgStates: Map<String, ShortEpgState> = emptyMap(),
+    // --- Campos de Filmes VOD por Categoria (Etapa 9.1 / 9.2) ---
+    val vodCategories: List<XtreamCategorySummary> = emptyList(),
+    val selectedVodCategoryId: String? = null,
+    val isLoadingVodCategories: Boolean = false,
+    val vodCategoriesErrorMessage: String? = null,
+    val vodStreamsMap: Map<String, List<VodMovie>> = emptyMap(),
+    val loadingVodCategoryIds: Set<String> = emptySet(),
+    val vodStreamsErrorMap: Map<String, String> = emptyMap(),
+    val selectedVodStreamId: String? = null,
+    val vodSearchQuery: String = "",
+    val allVodStreams: List<VodMovie> = emptyList(),
+    val hasLoadedAllVodStreams: Boolean = false,
+    val isLoadingAllVodStreams: Boolean = false,
+    val allVodStreamsErrorMessage: String? = null,
+    // --- Detalhes do Filme VOD e Navegação para Tela Própria (Etapa 9.2) ---
+    val vodDetailsMap: Map<String, VodDetails> = emptyMap(),
+    val isViewingVodDetails: Boolean = false,
+    val isLoadingVodDetails: Boolean = false,
+    val vodDetailsErrorMessage: String? = null,
     // --- Estado de Tela Cheia Real (Etapa 7.2C) ---
     val isFullscreen: Boolean = false,
     // -----------------------------------------------------------------
@@ -80,23 +104,33 @@ class ActivationViewModel(
     private val epgCache = ConcurrentHashMap<String, Pair<Long, ShortEpgState>>()
     private var epgFetchJob: Job? = null
 
-    // Contador atômico de geração de requisições para categorias
+    // Cache em memória de Detalhes de VOD por streamId
+    private val vodDetailsCache = ConcurrentHashMap<String, VodDetails>()
+
+    // Contadores atômicos de requisições
     private val liveCategoriesRequestId = AtomicLong(0L)
-
-    // Contador atômico de geração de requisições para o catálogo global de canais
     private val allLiveStreamsRequestId = AtomicLong(0L)
-
-    // Contadores de geração de requisições independentes por categoria de canais
     private val liveStreamsRequestIdMap = ConcurrentHashMap<String, AtomicLong>()
+
+    private val vodCategoriesRequestId = AtomicLong(0L)
+    private val allVodStreamsRequestId = AtomicLong(0L)
+    private val vodStreamsRequestIdMap = ConcurrentHashMap<String, AtomicLong>()
 
     private fun nextStreamsRequestId(categoryId: String): Long {
         val counter = liveStreamsRequestIdMap.getOrPut(categoryId) { AtomicLong(0L) }
         return counter.incrementAndGet()
     }
 
+    private fun nextVodStreamsRequestId(categoryId: String): Long {
+        val counter = vodStreamsRequestIdMap.getOrPut(categoryId) { AtomicLong(0L) }
+        return counter.incrementAndGet()
+    }
+
     private fun invalidateAllStreamsRequests() {
         liveStreamsRequestIdMap.values.forEach { it.incrementAndGet() }
         allLiveStreamsRequestId.incrementAndGet()
+        vodStreamsRequestIdMap.values.forEach { it.incrementAndGet() }
+        allVodStreamsRequestId.incrementAndGet()
     }
 
     fun initialize() {
@@ -143,8 +177,7 @@ class ActivationViewModel(
     }
 
     /**
-     * Alterna a seção principal de navegação do aplicativo.
-     * Ao sair de TV Ao Vivo, cancela requisições pendentes e libera os IDs do conjunto de carregamento.
+     * Alterna a seção principal de navegação do aplicativo (HOME, LIVE_TV, VOD, SERIES).
      */
     fun openNavSection(section: AppNavSection) {
         val leavingLiveTv = section != AppNavSection.LIVE_TV && _uiState.value.currentNavSection == AppNavSection.LIVE_TV
@@ -160,12 +193,17 @@ class ActivationViewModel(
             isLoadingLiveCategories = if (section != AppNavSection.LIVE_TV) false else _uiState.value.isLoadingLiveCategories,
             loadingStreamCategoryIds = if (leavingLiveTv) emptySet() else _uiState.value.loadingStreamCategoryIds,
             isLoadingAllLiveStreams = if (leavingLiveTv) false else _uiState.value.isLoadingAllLiveStreams,
+            isViewingVodDetails = if (section != AppNavSection.VOD) false else _uiState.value.isViewingVodDetails,
             isFullscreen = if (leavingLiveTv) false else _uiState.value.isFullscreen
         )
 
         if (section == AppNavSection.LIVE_TV) {
             if (_uiState.value.liveCategories.isEmpty() && !_uiState.value.isLoadingLiveCategories) {
                 loadLiveCategoriesForSelectedList(forceRefresh = false)
+            }
+        } else if (section == AppNavSection.VOD) {
+            if (_uiState.value.vodCategories.isEmpty() && !_uiState.value.isLoadingVodCategories) {
+                loadVodCategoriesForSelectedList(forceRefresh = false)
             }
         }
     }
@@ -183,13 +221,11 @@ class ActivationViewModel(
 
     /**
      * Consulta as categorias reais de TV ao vivo sob demanda para a lista selecionada.
-     * Com forceRefresh = true, limpa também os caches e seleções de canais desatualizados.
      */
     fun loadLiveCategoriesForSelectedList(forceRefresh: Boolean = false) {
         val currentState = _uiState.value
         val targetListId = currentState.selectedListId
 
-        // Exige dispositivo ativo e verificação online confirmada
         if (!currentState.isOnlineConfirmed || currentState.credentials?.status != ActivationStatus.ACTIVE) {
             _uiState.value = _uiState.value.copy(
                 liveCategories = emptyList(),
@@ -200,7 +236,6 @@ class ActivationViewModel(
             return
         }
 
-        // Rejeita estritamente quando não houver lista selecionada explícita (sem fallback automático)
         if (targetListId.isNullOrBlank() || currentState.listSummaries.none { it.id == targetListId }) {
             _uiState.value = _uiState.value.copy(
                 liveCategories = emptyList(),
@@ -211,7 +246,6 @@ class ActivationViewModel(
             return
         }
 
-        // Proteção contra requisições duplicadas se já estiver carregando ou se as categorias já estão carregadas (exceto se forceRefresh = true)
         if ((currentState.isLoadingLiveCategories || currentState.liveCategories.isNotEmpty()) && !forceRefresh) return
 
         val requestId = liveCategoriesRequestId.incrementAndGet()
@@ -281,7 +315,6 @@ class ActivationViewModel(
 
     /**
      * Consulta os canais de TV ao vivo sob demanda para a categoria especificada.
-     * Implementa cache em memória por categoryId, controle de concorrência por categoria e descarte de respostas obsoletas.
      */
     fun loadLiveStreamsForCategory(
         categoryId: String,
@@ -307,10 +340,7 @@ class ActivationViewModel(
             return
         }
 
-        // Evita requisição duplicada se esta categoria específica já estiver carregando
         if (currentState.loadingStreamCategoryIds.contains(categoryId)) return
-
-        // Verifica cache em memória (se já existir e forceRefresh = false, não consulta novamente)
         if (!forceRefresh && currentState.liveStreamsMap.containsKey(categoryId)) return
 
         val requestId = nextStreamsRequestId(categoryId)
@@ -381,7 +411,6 @@ class ActivationViewModel(
 
     /**
      * Consulta o catálogo completo de canais de TV ao vivo sob demanda para a lista selecionada.
-     * Alimenta o cache global em memória e popula opcionalmente os canais por categoria.
      */
     fun loadAllLiveStreamsForSelectedList(forceRefresh: Boolean = false) {
         val currentState = _uiState.value
@@ -470,6 +499,417 @@ class ActivationViewModel(
     }
 
     /**
+     * Consulta as categorias reais de Filmes VOD sob demanda para a lista selecionada.
+     */
+    fun loadVodCategoriesForSelectedList(forceRefresh: Boolean = false) {
+        val currentState = _uiState.value
+        val targetListId = currentState.selectedListId
+
+        if (!currentState.isOnlineConfirmed || currentState.credentials?.status != ActivationStatus.ACTIVE) {
+            _uiState.value = _uiState.value.copy(
+                vodCategories = emptyList(),
+                selectedVodCategoryId = null,
+                isLoadingVodCategories = false,
+                vodCategoriesErrorMessage = "Dispositivo não está ativo ou não foi verificado online"
+            )
+            return
+        }
+
+        if (targetListId.isNullOrBlank() || currentState.listSummaries.none { it.id == targetListId }) {
+            _uiState.value = _uiState.value.copy(
+                vodCategories = emptyList(),
+                selectedVodCategoryId = null,
+                isLoadingVodCategories = false,
+                vodCategoriesErrorMessage = "Nenhuma lista ativa selecionada"
+            )
+            return
+        }
+
+        if ((currentState.isLoadingVodCategories || currentState.vodCategories.isNotEmpty()) && !forceRefresh) return
+
+        val requestId = vodCategoriesRequestId.incrementAndGet()
+
+        _uiState.value = _uiState.value.copy(
+            isLoadingVodCategories = true,
+            vodCategoriesErrorMessage = null,
+            vodStreamsMap = if (forceRefresh) emptyMap() else currentState.vodStreamsMap,
+            loadingVodCategoryIds = if (forceRefresh) emptySet() else currentState.loadingVodCategoryIds,
+            vodStreamsErrorMap = if (forceRefresh) emptyMap() else currentState.vodStreamsErrorMap,
+            selectedVodStreamId = if (forceRefresh) null else currentState.selectedVodStreamId,
+            allVodStreams = if (forceRefresh) emptyList() else currentState.allVodStreams,
+            hasLoadedAllVodStreams = if (forceRefresh) false else currentState.hasLoadedAllVodStreams,
+            isLoadingAllVodStreams = if (forceRefresh) false else currentState.isLoadingAllVodStreams,
+            allVodStreamsErrorMessage = if (forceRefresh) null else currentState.allVodStreamsErrorMessage,
+            vodDetailsMap = if (forceRefresh) emptyMap() else currentState.vodDetailsMap,
+            isViewingVodDetails = if (forceRefresh) false else currentState.isViewingVodDetails
+        )
+
+        scope.launch(ioDispatcher) {
+            val result = repository.fetchVodCategoriesForList(targetListId)
+
+            val latestState = _uiState.value
+            if (requestId != vodCategoriesRequestId.get() ||
+                latestState.selectedListId != targetListId ||
+                latestState.currentNavSection != AppNavSection.VOD ||
+                !latestState.isOnlineConfirmed ||
+                latestState.credentials?.status != ActivationStatus.ACTIVE ||
+                latestState.listSummaries.none { it.id == targetListId }
+            ) {
+                return@launch
+            }
+
+            when (result) {
+                is VodCategoriesResult.Success -> {
+                    val firstCatId = result.categories.firstOrNull()?.id
+                    _uiState.value = _uiState.value.copy(
+                        vodCategories = result.categories,
+                        selectedVodCategoryId = firstCatId,
+                        isLoadingVodCategories = false,
+                        vodCategoriesErrorMessage = null
+                    )
+                }
+                is VodCategoriesResult.AuthError -> {
+                    _uiState.value = _uiState.value.copy(
+                        vodCategories = emptyList(),
+                        selectedVodCategoryId = null,
+                        isLoadingVodCategories = false,
+                        vodCategoriesErrorMessage = result.displayMessage
+                    )
+                }
+                is VodCategoriesResult.NetworkError -> {
+                    _uiState.value = _uiState.value.copy(
+                        vodCategories = emptyList(),
+                        selectedVodCategoryId = null,
+                        isLoadingVodCategories = false,
+                        vodCategoriesErrorMessage = result.displayMessage
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Consulta os Filmes (VOD streams) sob demanda para a categoria especificada.
+     */
+    fun loadVodStreamsForCategory(
+        categoryId: String,
+        categoryName: String,
+        forceRefresh: Boolean = false
+    ) {
+        val currentState = _uiState.value
+        val targetListId = currentState.selectedListId
+
+        if (!currentState.isOnlineConfirmed || currentState.credentials?.status != ActivationStatus.ACTIVE) {
+            _uiState.value = _uiState.value.copy(
+                vodStreamsErrorMap = currentState.vodStreamsErrorMap + (categoryId to "Dispositivo não está ativo ou não foi verificado online"),
+                loadingVodCategoryIds = currentState.loadingVodCategoryIds - categoryId
+            )
+            return
+        }
+
+        if (targetListId.isNullOrBlank() || currentState.listSummaries.none { it.id == targetListId }) {
+            _uiState.value = _uiState.value.copy(
+                vodStreamsErrorMap = currentState.vodStreamsErrorMap + (categoryId to "Nenhuma lista ativa selecionada"),
+                loadingVodCategoryIds = currentState.loadingVodCategoryIds - categoryId
+            )
+            return
+        }
+
+        if (currentState.loadingVodCategoryIds.contains(categoryId)) return
+        if (!forceRefresh && currentState.vodStreamsMap.containsKey(categoryId)) return
+
+        val requestId = nextVodStreamsRequestId(categoryId)
+
+        _uiState.value = _uiState.value.copy(
+            loadingVodCategoryIds = currentState.loadingVodCategoryIds + categoryId,
+            vodStreamsErrorMap = currentState.vodStreamsErrorMap - categoryId
+        )
+
+        scope.launch(ioDispatcher) {
+            val result = repository.fetchVodStreamsForCategory(targetListId, categoryId, categoryName)
+
+            val latestState = _uiState.value
+            val currentCounter = vodStreamsRequestIdMap[categoryId]?.get() ?: 0L
+
+            if (requestId != currentCounter ||
+                latestState.selectedListId != targetListId ||
+                latestState.currentNavSection != AppNavSection.VOD ||
+                !latestState.isOnlineConfirmed ||
+                latestState.credentials?.status != ActivationStatus.ACTIVE ||
+                latestState.listSummaries.none { it.id == targetListId }
+            ) {
+                if (requestId == currentCounter) {
+                    _uiState.value = _uiState.value.copy(
+                        loadingVodCategoryIds = _uiState.value.loadingVodCategoryIds - categoryId
+                    )
+                }
+                return@launch
+            }
+
+            when (result) {
+                is VodStreamsResult.Success -> {
+                    val isCurrentCat = _uiState.value.selectedVodCategoryId == categoryId
+                    val currentStreamId = _uiState.value.selectedVodStreamId
+
+                    val newStreamId = if (isCurrentCat) {
+                        if (currentStreamId != null && result.movies.any { it.streamId == currentStreamId }) {
+                            currentStreamId
+                        } else {
+                            result.movies.firstOrNull()?.streamId
+                        }
+                    } else {
+                        currentStreamId
+                    }
+
+                    _uiState.value = _uiState.value.copy(
+                        vodStreamsMap = _uiState.value.vodStreamsMap + (categoryId to result.movies),
+                        loadingVodCategoryIds = _uiState.value.loadingVodCategoryIds - categoryId,
+                        vodStreamsErrorMap = _uiState.value.vodStreamsErrorMap - categoryId,
+                        selectedVodStreamId = newStreamId
+                    )
+                }
+                is VodStreamsResult.AuthError -> {
+                    _uiState.value = _uiState.value.copy(
+                        loadingVodCategoryIds = _uiState.value.loadingVodCategoryIds - categoryId,
+                        vodStreamsErrorMap = _uiState.value.vodStreamsErrorMap + (categoryId to result.displayMessage)
+                    )
+                }
+                is VodStreamsResult.NetworkError -> {
+                    _uiState.value = _uiState.value.copy(
+                        loadingVodCategoryIds = _uiState.value.loadingVodCategoryIds - categoryId,
+                        vodStreamsErrorMap = _uiState.value.vodStreamsErrorMap + (categoryId to result.displayMessage)
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Consulta o catálogo completo de Filmes (VOD streams) sob demanda para a lista selecionada.
+     */
+    fun loadAllVodStreamsForSelectedList(forceRefresh: Boolean = false) {
+        val currentState = _uiState.value
+        val targetListId = currentState.selectedListId
+
+        if (!currentState.isOnlineConfirmed || currentState.credentials?.status != ActivationStatus.ACTIVE) {
+            _uiState.value = _uiState.value.copy(
+                allVodStreams = emptyList(),
+                hasLoadedAllVodStreams = false,
+                isLoadingAllVodStreams = false,
+                allVodStreamsErrorMessage = "Dispositivo não está ativo ou não foi verificado online"
+            )
+            return
+        }
+
+        if (targetListId.isNullOrBlank() || currentState.listSummaries.none { it.id == targetListId }) {
+            _uiState.value = _uiState.value.copy(
+                allVodStreams = emptyList(),
+                hasLoadedAllVodStreams = false,
+                isLoadingAllVodStreams = false,
+                allVodStreamsErrorMessage = "Nenhuma lista ativa selecionada"
+            )
+            return
+        }
+
+        if (currentState.isLoadingAllVodStreams || (currentState.hasLoadedAllVodStreams && !forceRefresh)) return
+
+        val requestId = allVodStreamsRequestId.incrementAndGet()
+
+        _uiState.value = _uiState.value.copy(
+            isLoadingAllVodStreams = true,
+            allVodStreamsErrorMessage = null
+        )
+
+        scope.launch(ioDispatcher) {
+            val result = repository.fetchAllVodStreams(targetListId)
+
+            val latestState = _uiState.value
+            val isRequestCurrent = requestId == allVodStreamsRequestId.get()
+
+            if (!isRequestCurrent ||
+                latestState.selectedListId != targetListId ||
+                latestState.currentNavSection != AppNavSection.VOD ||
+                !latestState.isOnlineConfirmed ||
+                latestState.credentials?.status != ActivationStatus.ACTIVE ||
+                latestState.listSummaries.none { it.id == targetListId }
+            ) {
+                if (isRequestCurrent) {
+                    _uiState.value = _uiState.value.copy(isLoadingAllVodStreams = false)
+                }
+                return@launch
+            }
+
+            when (result) {
+                is VodStreamsResult.Success -> {
+                    val moviesByCat = result.movies.groupBy { it.categoryId }
+                    val currentMap = _uiState.value.vodStreamsMap
+                    val updatedMap = currentMap + moviesByCat.filterKeys { it.isNotBlank() }
+
+                    _uiState.value = _uiState.value.copy(
+                        allVodStreams = result.movies,
+                        hasLoadedAllVodStreams = true,
+                        vodStreamsMap = updatedMap,
+                        isLoadingAllVodStreams = false,
+                        allVodStreamsErrorMessage = null
+                    )
+                }
+                is VodStreamsResult.AuthError -> {
+                    _uiState.value = _uiState.value.copy(
+                        allVodStreams = emptyList(),
+                        hasLoadedAllVodStreams = false,
+                        isLoadingAllVodStreams = false,
+                        allVodStreamsErrorMessage = result.displayMessage
+                    )
+                }
+                is VodStreamsResult.NetworkError -> {
+                    _uiState.value = _uiState.value.copy(
+                        allVodStreams = emptyList(),
+                        hasLoadedAllVodStreams = false,
+                        isLoadingAllVodStreams = false,
+                        allVodStreamsErrorMessage = result.displayMessage
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Consulta os detalhes completos de um filme VOD via action=get_vod_info na API Xtream.
+     */
+    fun loadVodDetails(streamId: String) {
+        val currentState = _uiState.value
+        val listId = currentState.selectedListId ?: return
+
+        if (streamId.isBlank()) return
+
+        // Cache em memória de detalhes
+        val cached = vodDetailsCache[streamId]
+        if (cached != null) {
+            _uiState.value = _uiState.value.copy(
+                vodDetailsMap = _uiState.value.vodDetailsMap + (streamId to cached),
+                isLoadingVodDetails = false,
+                vodDetailsErrorMessage = null
+            )
+            return
+        }
+
+        _uiState.value = _uiState.value.copy(
+            isLoadingVodDetails = true,
+            vodDetailsErrorMessage = null
+        )
+
+        scope.launch(ioDispatcher) {
+            val result = repository.fetchVodDetailsForMovie(listId, streamId)
+
+            val latestState = _uiState.value
+            if (latestState.selectedVodStreamId != streamId || latestState.selectedListId != listId) {
+                return@launch
+            }
+
+            when (result) {
+                is VodDetailsResult.Success -> {
+                    vodDetailsCache[streamId] = result.details
+                    _uiState.value = _uiState.value.copy(
+                        vodDetailsMap = _uiState.value.vodDetailsMap + (streamId to result.details),
+                        isLoadingVodDetails = false,
+                        vodDetailsErrorMessage = null
+                    )
+                }
+                is VodDetailsResult.Error -> {
+                    _uiState.value = _uiState.value.copy(
+                        isLoadingVodDetails = false,
+                        vodDetailsErrorMessage = result.displayMessage
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Seleciona uma categoria de Filmes (VOD) e carrega seus filmes sob demanda.
+     */
+    fun selectVodCategory(categoryId: String) {
+        val catObj = _uiState.value.vodCategories.firstOrNull { it.id == categoryId }
+        if (catObj != null) {
+            val cachedMovies = _uiState.value.vodStreamsMap[categoryId]
+            val newSelectedStreamId = cachedMovies?.firstOrNull()?.streamId
+
+            _uiState.value = _uiState.value.copy(
+                selectedVodCategoryId = categoryId,
+                selectedVodStreamId = newSelectedStreamId
+            )
+            loadVodStreamsForCategory(categoryId = catObj.id, categoryName = catObj.name)
+        }
+    }
+
+    /**
+     * Seleciona um filme VOD da lista da categoria ativa ou do catálogo global.
+     */
+    fun selectVodMovie(streamId: String) {
+        val currentCatId = _uiState.value.selectedVodCategoryId
+        val currentCatMovies = currentCatId?.let { _uiState.value.vodStreamsMap[it] } ?: emptyList()
+        val allMovies = _uiState.value.allVodStreams
+
+        val movieExists = currentCatMovies.any { it.streamId == streamId } ||
+                allMovies.any { it.streamId == streamId }
+
+        if (movieExists) {
+            _uiState.value = _uiState.value.copy(selectedVodStreamId = streamId)
+        }
+    }
+
+    /**
+     * Seleciona um filme e navega para a tela própria de detalhes (Etapa 9.2).
+     */
+    fun selectVodMovieAndShowDetails(streamId: String) {
+        selectVodMovie(streamId)
+        _uiState.value = _uiState.value.copy(
+            isViewingVodDetails = true,
+            isLoadingVodDetails = false,
+            vodDetailsErrorMessage = null
+        )
+        loadVodDetails(streamId)
+    }
+
+    /**
+     * Retorna da tela de detalhes para o catálogo de filmes mantendo a categoria, busca e estado do catálogo intactos.
+     */
+    fun closeVodDetailsAndReturnToCatalog() {
+        _uiState.value = _uiState.value.copy(
+            isViewingVodDetails = false,
+            isLoadingVodDetails = false,
+            vodDetailsErrorMessage = null
+        )
+    }
+
+    /**
+     * Atualiza a busca por nome de filme VOD.
+     */
+    fun updateVodSearchQuery(query: String) {
+        val previousQueryWasActive = _uiState.value.vodSearchQuery.trim().isNotEmpty()
+        val newQueryIsBlank = query.trim().isEmpty()
+
+        val nextSelectedStreamId = if (previousQueryWasActive && newQueryIsBlank) {
+            val currentCatId = _uiState.value.selectedVodCategoryId
+            val currentCatMovies = currentCatId?.let { _uiState.value.vodStreamsMap[it] } ?: emptyList()
+            val currentMovieBelongsToCat = currentCatMovies.any { it.streamId == _uiState.value.selectedVodStreamId }
+
+            if (currentMovieBelongsToCat) {
+                _uiState.value.selectedVodStreamId
+            } else {
+                currentCatMovies.firstOrNull()?.streamId
+            }
+        } else {
+            _uiState.value.selectedVodStreamId
+        }
+
+        _uiState.value = _uiState.value.copy(
+            vodSearchQuery = query,
+            selectedVodStreamId = nextSelectedStreamId
+        )
+    }
+
+    /**
      * Consulta o EPG curto (programa atual e próximo) para o streamId especificado.
      * Implementa cache em memória com validade de 15 minutos e cancelamento de requisições obsoletas.
      */
@@ -479,7 +919,6 @@ class ActivationViewModel(
 
         if (streamId.isBlank()) return
 
-        // 1. Verifica cache em memória (válido por 15 minutos = 900.000 ms)
         val now = System.currentTimeMillis()
         val cached = epgCache[streamId]
         if (cached != null && (now - cached.first) < 15 * 60 * 1000L) {
@@ -490,10 +929,8 @@ class ActivationViewModel(
             return
         }
 
-        // 2. Cancela qualquer consulta de EPG em andamento para outro canal
         epgFetchJob?.cancel()
 
-        // 3. Define estado inicial de carregamento para o canal
         val loadingState = ShortEpgState(streamId = streamId, isLoading = true)
         _uiState.value = _uiState.value.copy(
             channelEpgStates = _uiState.value.channelEpgStates + (streamId to loadingState)
@@ -618,6 +1055,7 @@ class ActivationViewModel(
                 liveCategoriesRequestId.incrementAndGet()
                 invalidateAllStreamsRequests()
                 epgCache.clear()
+                vodDetailsCache.clear()
                 epgFetchJob?.cancel()
             }
             _uiState.value = _uiState.value.copy(
@@ -638,6 +1076,21 @@ class ActivationViewModel(
                 isLoadingAllLiveStreams = if (isNewList) false else _uiState.value.isLoadingAllLiveStreams,
                 allLiveStreamsErrorMessage = if (isNewList) null else _uiState.value.allLiveStreamsErrorMessage,
                 channelEpgStates = if (isNewList) emptyMap() else _uiState.value.channelEpgStates,
+                vodCategories = if (isNewList) emptyList() else _uiState.value.vodCategories,
+                selectedVodCategoryId = if (isNewList) null else _uiState.value.selectedVodCategoryId,
+                vodCategoriesErrorMessage = if (isNewList) null else _uiState.value.vodCategoriesErrorMessage,
+                isLoadingVodCategories = if (isNewList) false else _uiState.value.isLoadingVodCategories,
+                vodStreamsMap = if (isNewList) emptyMap() else _uiState.value.vodStreamsMap,
+                loadingVodCategoryIds = if (isNewList) emptySet() else _uiState.value.loadingVodCategoryIds,
+                vodStreamsErrorMap = if (isNewList) emptyMap() else _uiState.value.vodStreamsErrorMap,
+                selectedVodStreamId = if (isNewList) null else _uiState.value.selectedVodStreamId,
+                vodSearchQuery = if (isNewList) "" else _uiState.value.vodSearchQuery,
+                allVodStreams = if (isNewList) emptyList() else _uiState.value.allVodStreams,
+                hasLoadedAllVodStreams = if (isNewList) false else _uiState.value.hasLoadedAllVodStreams,
+                isLoadingAllVodStreams = if (isNewList) false else _uiState.value.isLoadingAllVodStreams,
+                allVodStreamsErrorMessage = if (isNewList) null else _uiState.value.allVodStreamsErrorMessage,
+                vodDetailsMap = if (isNewList) emptyMap() else _uiState.value.vodDetailsMap,
+                isViewingVodDetails = if (isNewList) false else _uiState.value.isViewingVodDetails,
                 isFullscreen = false
             )
         }
@@ -660,6 +1113,7 @@ class ActivationViewModel(
         liveCategoriesRequestId.incrementAndGet()
         invalidateAllStreamsRequests()
         epgCache.clear()
+        vodDetailsCache.clear()
         epgFetchJob?.cancel()
         _uiState.value = _uiState.value.copy(
             isHomeActive = false,
@@ -671,6 +1125,17 @@ class ActivationViewModel(
             isLoadingAllLiveStreams = false,
             allLiveStreamsErrorMessage = null,
             channelEpgStates = emptyMap(),
+            vodCategories = emptyList(),
+            selectedVodCategoryId = null,
+            isLoadingVodCategories = false,
+            vodStreamsMap = emptyMap(),
+            loadingVodCategoryIds = emptySet(),
+            allVodStreams = emptyList(),
+            hasLoadedAllVodStreams = false,
+            isLoadingAllVodStreams = false,
+            allVodStreamsErrorMessage = null,
+            vodDetailsMap = emptyMap(),
+            isViewingVodDetails = false,
             isFullscreen = false
         )
     }
@@ -734,6 +1199,7 @@ class ActivationViewModel(
                     liveCategoriesRequestId.incrementAndGet()
                     invalidateAllStreamsRequests()
                     epgCache.clear()
+                    vodDetailsCache.clear()
                     epgFetchJob?.cancel()
                 }
 
@@ -759,6 +1225,21 @@ class ActivationViewModel(
                     isLoadingAllLiveStreams = if (listChangedOrRemoved) false else _uiState.value.isLoadingAllLiveStreams,
                     allLiveStreamsErrorMessage = if (listChangedOrRemoved) null else _uiState.value.allLiveStreamsErrorMessage,
                     channelEpgStates = if (listChangedOrRemoved) emptyMap() else _uiState.value.channelEpgStates,
+                    vodCategories = if (listChangedOrRemoved) emptyList() else _uiState.value.vodCategories,
+                    selectedVodCategoryId = if (listChangedOrRemoved) null else _uiState.value.selectedVodCategoryId,
+                    vodCategoriesErrorMessage = if (listChangedOrRemoved) null else _uiState.value.vodCategoriesErrorMessage,
+                    isLoadingVodCategories = if (listChangedOrRemoved) false else _uiState.value.isLoadingVodCategories,
+                    vodStreamsMap = if (listChangedOrRemoved) emptyMap() else _uiState.value.vodStreamsMap,
+                    loadingVodCategoryIds = if (listChangedOrRemoved) emptySet() else _uiState.value.loadingVodCategoryIds,
+                    vodStreamsErrorMap = if (listChangedOrRemoved) emptyMap() else _uiState.value.vodStreamsErrorMap,
+                    selectedVodStreamId = if (listChangedOrRemoved) null else _uiState.value.selectedVodStreamId,
+                    vodSearchQuery = if (listChangedOrRemoved) "" else _uiState.value.vodSearchQuery,
+                    allVodStreams = if (listChangedOrRemoved) emptyList() else _uiState.value.allVodStreams,
+                    hasLoadedAllVodStreams = if (listChangedOrRemoved) false else _uiState.value.hasLoadedAllVodStreams,
+                    isLoadingAllVodStreams = if (listChangedOrRemoved) false else _uiState.value.isLoadingAllVodStreams,
+                    allVodStreamsErrorMessage = if (listChangedOrRemoved) null else _uiState.value.allVodStreamsErrorMessage,
+                    vodDetailsMap = if (listChangedOrRemoved) emptyMap() else _uiState.value.vodDetailsMap,
+                    isViewingVodDetails = if (listChangedOrRemoved) false else _uiState.value.isViewingVodDetails,
                     networkErrorMessage = null,
                     listErrorMessage = checkResult.listErrorMessage,
                     isFullscreen = if (listChangedOrRemoved) false else _uiState.value.isFullscreen
@@ -768,6 +1249,7 @@ class ActivationViewModel(
                 liveCategoriesRequestId.incrementAndGet()
                 invalidateAllStreamsRequests()
                 epgCache.clear()
+                vodDetailsCache.clear()
                 epgFetchJob?.cancel()
                 _uiState.value = _uiState.value.copy(
                     credentials = reloadedCreds,
@@ -788,6 +1270,20 @@ class ActivationViewModel(
                     isLoadingAllLiveStreams = false,
                     allLiveStreamsErrorMessage = null,
                     channelEpgStates = emptyMap(),
+                    vodCategories = emptyList(),
+                    selectedVodCategoryId = null,
+                    isLoadingVodCategories = false,
+                    vodStreamsMap = emptyMap(),
+                    loadingVodCategoryIds = emptySet(),
+                    vodStreamsErrorMap = emptyMap(),
+                    selectedVodStreamId = null,
+                    vodSearchQuery = "",
+                    allVodStreams = emptyList(),
+                    hasLoadedAllVodStreams = false,
+                    isLoadingAllVodStreams = false,
+                    allVodStreamsErrorMessage = null,
+                    vodDetailsMap = emptyMap(),
+                    isViewingVodDetails = false,
                     networkErrorMessage = checkResult.displayMessage,
                     listErrorMessage = null,
                     isFullscreen = false

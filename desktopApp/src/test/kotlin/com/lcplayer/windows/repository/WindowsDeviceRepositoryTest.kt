@@ -7,6 +7,9 @@ import com.lcplayer.windows.model.ListStatus
 import com.lcplayer.windows.model.LiveCategoriesResult
 import com.lcplayer.windows.model.LiveStreamsResult
 import com.lcplayer.windows.model.ShortEpgFetchResult
+import com.lcplayer.windows.model.VodCategoriesResult
+import com.lcplayer.windows.model.VodDetailsResult
+import com.lcplayer.windows.model.VodStreamsResult
 import com.lcplayer.windows.network.WindowsLcAdminApiClient
 import com.lcplayer.windows.network.WindowsLcAdminListsResponse
 import com.lcplayer.windows.network.XtreamLiveClient
@@ -955,5 +958,175 @@ class WindowsDeviceRepositoryTest {
         val resultInvalid = repository.fetchShortEpgForChannel("invalid_list_999", "9001")
         assertTrue(resultInvalid is ShortEpgFetchResult.Error)
         assertEquals("Lista selecionada não encontrada ou não autorizada", resultInvalid.message)
+    }
+
+    // --- TESTES DA ETAPA 9.1: REPOSITÓRIO VOD (FILMES) ---
+
+    @Test
+    fun testFetchVodCategoriesForActiveListSuccess() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Teste",
+              "dns": "$serverUrl",
+              "username": "usr101",
+              "password": "pwd101",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        val vodCategoriesJson = """
+        [
+          {"category_id": "1", "category_name": "Ação"},
+          {"category_id": "2", "category_name": "Comédia"}
+        ]
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(vodCategoriesJson)
+        )
+
+        val vodCatResult = repository.fetchVodCategoriesForList("101")
+
+        assertTrue(vodCatResult is VodCategoriesResult.Success)
+        assertEquals(2, vodCatResult.categories.size)
+        assertEquals("1", vodCatResult.categories[0].id)
+        assertEquals("Ação", vodCatResult.categories[0].name)
+    }
+
+    @Test
+    fun testFetchVodStreamsForCategorySuccess() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Teste",
+              "dns": "$serverUrl",
+              "username": "usr101",
+              "password": "pwd101",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        val vodStreamsJson = """
+        [
+          {"stream_id": "501", "name": "Homem de Ferro", "category_id": "1", "container_extension": "mkv"}
+        ]
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(vodStreamsJson)
+        )
+
+        val vodStreamsResult = repository.fetchVodStreamsForCategory("101", "1", "Ação")
+
+        assertTrue(vodStreamsResult is VodStreamsResult.Success)
+        assertEquals("1", vodStreamsResult.categoryId)
+        assertEquals(1, vodStreamsResult.movies.size)
+        assertEquals("501", vodStreamsResult.movies[0].streamId)
+        assertEquals("Homem de Ferro", vodStreamsResult.movies[0].name)
+    }
+
+    @Test
+    fun testFetchVodDetailsForMovieSuccess() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Teste",
+              "dns": "$serverUrl",
+              "username": "usr101",
+              "password": "pwd101",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        val vodDetailsJson = """
+        {
+          "info": {
+            "name": "Homem de Ferro",
+            "plot": "Sinopse do filme Homem de Ferro.",
+            "rating": "7.9"
+          }
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(vodDetailsJson)
+        )
+
+        val detailsResult = repository.fetchVodDetailsForMovie("101", "501")
+
+        assertTrue(detailsResult is VodDetailsResult.Success)
+        assertEquals("501", detailsResult.details.streamId)
+        assertEquals("Homem de Ferro", detailsResult.details.title)
+        assertEquals("Sinopse do filme Homem de Ferro.", detailsResult.details.plot)
     }
 }
