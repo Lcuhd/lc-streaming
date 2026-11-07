@@ -1499,4 +1499,213 @@ class WindowsDeviceRepositoryTest {
         assertTrue(detailsResult is SeriesDetailsResult.Error)
         assertEquals("Autorização da lista foi revogada durante a consulta", (detailsResult as SeriesDetailsResult.Error).displayMessage)
     }
+
+    @Test
+    fun testGetSeriesStreamPlaybackUrlWithActiveList() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Series Playback Test",
+              "dns": "$serverUrl",
+              "username": "usr_series",
+              "password": "pwd_series",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        val playbackUrl = repository.getSeriesStreamPlaybackUrl("101", "ep101", "mkv")
+        assertNotNull(playbackUrl)
+        assertEquals("$serverUrl/series/usr_series/pwd_series/ep101.mkv", playbackUrl)
+    }
+
+    @Test
+    fun testGetSeriesStreamPlaybackUrlInactiveOrNonExistentListReturnsNull() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Series Playback Test",
+              "dns": "$serverUrl",
+              "username": "usr_series",
+              "password": "pwd_series",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        // Lista inexistente ID 999
+        val playbackUrlNonExistent = repository.getSeriesStreamPlaybackUrl("999", "ep101", "mkv")
+        kotlin.test.assertNull(playbackUrlNonExistent)
+    }
+
+    @Test
+    fun testGetSeriesStreamPlaybackUrlInactiveListReturnsNull() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Inativa Test",
+              "dns": "$serverUrl",
+              "username": "usr_series",
+              "password": "pwd_series",
+              "status": "expired"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        // Lista inativa com status 'expired'
+        val playbackUrlInactive = repository.getSeriesStreamPlaybackUrl("101", "ep101", "mkv")
+        kotlin.test.assertNull(playbackUrlInactive)
+    }
+
+    @Test
+    fun testGetSeriesStreamPlaybackUrlMalformedExtensionReturnsNull() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Teste",
+              "dns": "$serverUrl",
+              "username": "usr_series",
+              "password": "pwd_series",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        // Extensão malformada rejeitada sem fallback silencioso
+        val playbackUrlMalformed = repository.getSeriesStreamPlaybackUrl("101", "ep101", "mkv/exe")
+        kotlin.test.assertNull(playbackUrlMalformed)
+    }
+
+    @Test
+    fun testGetSeriesStreamPlaybackUrlInactiveDeviceReturnsNull() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        // 1. Simula dispositivo ACTIVE com lista 101 ACTIVE
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Series Test",
+              "dns": "$serverUrl",
+              "username": "usr_series",
+              "password": "pwd_series",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        // 2. Confirme que a URL de reprodução é gerada corretamente com dispositivo ativo
+        val activePlaybackUrl = repository.getSeriesStreamPlaybackUrl("101", "ep101", "mkv")
+        assertNotNull(activePlaybackUrl)
+
+        // 3. Altere o status persistido do dispositivo para estado não autorizado via WindowsIdentityStorage sem limpar a lista em memória
+        identityStorage.updateStatus(ActivationStatus.EXPIRED)
+
+        // 4. Confirme que a lista 101 continua presente e ativa na memória
+        val inMemoryLists = repository.getInMemoryLists()
+        assertEquals(1, inMemoryLists.size)
+        assertEquals("101", inMemoryLists[0].id)
+        assertEquals(ListStatus.ACTIVE, inMemoryLists[0].status)
+
+        // 5. Confirme que getSeriesStreamPlaybackUrl retorna null devido ao status inativo do dispositivo
+        val playbackUrlWhenDeviceInactive = repository.getSeriesStreamPlaybackUrl("101", "ep101", "mkv")
+        assertNull(playbackUrlWhenDeviceInactive)
+    }
 }

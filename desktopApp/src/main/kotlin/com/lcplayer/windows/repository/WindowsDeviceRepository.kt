@@ -795,6 +795,40 @@ class WindowsDeviceRepository(
     }
 
     /**
+     * Gera a URL de reprodução direta para o episódio de série e lista ativas especificadas.
+     * Estrutura: <DNS>/series/<USER>/<PASS>/<EPISODE_ID>.<EXTENSION>
+     * Valida se a lista existe em memória e possui status ACTIVE.
+     * Retorna null se as credenciais ou parâmetros forem inválidos, malformados ou se a lista for revogada/inativa.
+     */
+    suspend fun getSeriesStreamPlaybackUrl(
+        listId: String,
+        episodeId: String,
+        extension: String? = "mkv"
+    ): String? = withContext(ioDispatcher) {
+        if (listId.isBlank() || episodeId.isBlank()) return@withContext null
+
+        val creds = identityStorage.getOrInitializeCredentials()
+        if (creds.status != ActivationStatus.ACTIVE) {
+            return@withContext null
+        }
+
+        val targetList = inMemoryLists.firstOrNull { it.id == listId && it.status == ListStatus.ACTIVE }
+            ?: return@withContext null
+
+        if (targetList.dns.isBlank() || targetList.username.isEmpty() || targetList.password.isEmpty()) {
+            return@withContext null
+        }
+
+        XtreamSeriesClient.buildSeriesStreamPlaybackUrl(
+            dns = targetList.dns,
+            username = targetList.username,
+            password = targetList.password,
+            episodeId = episodeId,
+            extension = extension
+        )
+    }
+
+    /**
      * Mantido para compatibilidade.
      */
     suspend fun checkDeviceStatusOnline(): WindowsLcAdminResponse = withContext(ioDispatcher) {

@@ -59,6 +59,104 @@ class XtreamSeriesClientTest {
     }
 
     @Test
+    fun testBuildSeriesStreamPlaybackUrlWithMkv() {
+        val url = XtreamSeriesClient.buildSeriesStreamPlaybackUrl(
+            dns = "http://servidor-teste.com:8080/",
+            username = "usr123",
+            password = "pwd123",
+            episodeId = "ep101",
+            extension = "mkv"
+        )
+        assertEquals("http://servidor-teste.com:8080/series/usr123/pwd123/ep101.mkv", url)
+    }
+
+    @Test
+    fun testBuildSeriesStreamPlaybackUrlWithMp4() {
+        val url = XtreamSeriesClient.buildSeriesStreamPlaybackUrl(
+            dns = "http://servidor-teste.com:8080/",
+            username = "usr123",
+            password = "pwd123",
+            episodeId = "ep102",
+            extension = "mp4"
+        )
+        assertEquals("http://servidor-teste.com:8080/series/usr123/pwd123/ep102.mp4", url)
+    }
+
+    @Test
+    fun testBuildSeriesStreamPlaybackUrlMissingExtensionDefaultsToMkv() {
+        val urlNull = XtreamSeriesClient.buildSeriesStreamPlaybackUrl(
+            dns = "http://servidor-teste.com:8080/",
+            username = "usr123",
+            password = "pwd123",
+            episodeId = "ep103",
+            extension = null
+        )
+        assertEquals("http://servidor-teste.com:8080/series/usr123/pwd123/ep103.mkv", urlNull)
+
+        val urlBlank = XtreamSeriesClient.buildSeriesStreamPlaybackUrl(
+            dns = "http://servidor-teste.com:8080/",
+            username = "usr123",
+            password = "pwd123",
+            episodeId = "ep103",
+            extension = "   "
+        )
+        assertEquals("http://servidor-teste.com:8080/series/usr123/pwd123/ep103.mkv", urlBlank)
+    }
+
+    @Test
+    fun testBuildSeriesStreamPlaybackUrlInvalidParametersReturnsNull() {
+        // DNS vazio
+        kotlin.test.assertNull(
+            XtreamSeriesClient.buildSeriesStreamPlaybackUrl("", "usr", "pwd", "ep101")
+        )
+        // Usuário vazio
+        kotlin.test.assertNull(
+            XtreamSeriesClient.buildSeriesStreamPlaybackUrl("http://servidor.com", "", "pwd", "ep101")
+        )
+        // Senha vazia
+        kotlin.test.assertNull(
+            XtreamSeriesClient.buildSeriesStreamPlaybackUrl("http://servidor.com", "usr", "", "ep101")
+        )
+        // Episódio ID vazio
+        kotlin.test.assertNull(
+            XtreamSeriesClient.buildSeriesStreamPlaybackUrl("http://servidor.com", "usr", "pwd", "   ")
+        )
+    }
+
+    @Test
+    fun testBuildSeriesStreamPlaybackUrlMalformedExtensionReturnsNull() {
+        val urlMalformed1 = XtreamSeriesClient.buildSeriesStreamPlaybackUrl(
+            dns = "http://servidor-teste.com:8080/",
+            username = "usr123",
+            password = "pwd123",
+            episodeId = "ep101",
+            extension = "mkv/exe"
+        )
+        kotlin.test.assertNull(urlMalformed1)
+
+        val urlMalformed2 = XtreamSeriesClient.buildSeriesStreamPlaybackUrl(
+            dns = "http://servidor-teste.com:8080/",
+            username = "usr123",
+            password = "pwd123",
+            episodeId = "ep101",
+            extension = "mkv?id=1"
+        )
+        kotlin.test.assertNull(urlMalformed2)
+    }
+
+    @Test
+    fun testBuildSeriesStreamPlaybackUrlSpecialCharactersEncoding() {
+        val url = XtreamSeriesClient.buildSeriesStreamPlaybackUrl(
+            dns = "http://servidor-teste.com:8080/",
+            username = "usr@test.com",
+            password = "pwd#123",
+            episodeId = "ep_101+v2",
+            extension = "mkv"
+        )
+        assertEquals("http://servidor-teste.com:8080/series/usr@test.com/pwd%23123/ep_101+v2.mkv", url)
+    }
+
+    @Test
     fun testFetchSeriesCategoriesSuccess() {
         val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
 

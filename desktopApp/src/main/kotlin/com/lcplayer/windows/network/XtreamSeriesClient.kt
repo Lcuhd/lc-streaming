@@ -107,6 +107,46 @@ class XtreamSeriesClient(
         }
 
         /**
+         * Constrói a URL de reprodução direta para um episódio de série no formato Xtream Codes:
+         * <DNS>/series/<USER>/<PASS>/<EPISODE_ID>.<EXTENSION>
+         */
+        fun buildSeriesStreamPlaybackUrl(
+            dns: String,
+            username: String,
+            password: String,
+            episodeId: String,
+            extension: String? = "mkv"
+        ): String? {
+            if (dns.isBlank() || username.isEmpty() || password.isEmpty() || episodeId.isBlank()) return null
+            val baseUrl = dns.trim().toHttpUrlOrNull() ?: return null
+            if (baseUrl.scheme != "http" && baseUrl.scheme != "https") return null
+
+            val cleanEpId = episodeId.trim()
+            if (cleanEpId.isEmpty()) return null
+
+            val rawExt = extension?.trim()?.removePrefix(".")
+            val finalExt = if (rawExt.isNullOrBlank()) {
+                "mkv"
+            } else if (rawExt.matches(Regex("^[a-zA-Z0-9]+$"))) {
+                rawExt
+            } else {
+                return null
+            }
+
+            return try {
+                baseUrl.newBuilder()
+                    .addPathSegment("series")
+                    .addPathSegment(username)
+                    .addPathSegment(password)
+                    .addPathSegment("$cleanEpId.$finalExt")
+                    .build()
+                    .toString()
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        /**
          * Verifica se a série pertence à categoria solicitada.
          */
         fun seriesMatchesCategory(series: SeriesItem, targetCategoryId: String): Boolean {
