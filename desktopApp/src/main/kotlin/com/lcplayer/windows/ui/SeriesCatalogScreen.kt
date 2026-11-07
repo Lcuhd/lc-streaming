@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,11 +27,16 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
@@ -67,6 +73,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lcplayer.windows.model.EpisodeItem
+import com.lcplayer.windows.model.SeasonItem
+import com.lcplayer.windows.model.SeriesDetails
 import com.lcplayer.windows.model.SeriesItem
 import com.lcplayer.windows.model.XtreamCategorySummary
 import com.lcplayer.windows.ui.theme.StatusErrorText
@@ -92,7 +101,7 @@ private val seriesCoverCache = ConcurrentHashMap<String, ImageBitmap>()
 
 /**
  * Carrega a capa da série de forma assíncrona no Dispatchers.IO.
- * Armazena a imagem no cache em memória para reaproveitamento no grid.
+ * Armazena a imagem no cache em memória para reaproveitamento no grid e tela de detalhes.
  */
 @Composable
 private fun rememberAsyncSeriesCover(url: String?): ImageBitmap? {
@@ -142,7 +151,10 @@ fun SeriesCatalogScreen(
     onOpenNavSection: (AppNavSection) -> Unit,
     onSelectCategory: (String) -> Unit,
     onRefreshCategories: () -> Unit,
-    onSelectSeries: (String) -> Unit,
+    onSelectSeriesAndShowDetails: (String) -> Unit,
+    onCloseDetailsAndReturnToCatalog: () -> Unit,
+    onSelectSeason: (String, Int) -> Unit,
+    onSelectEpisode: (String, String) -> Unit,
     onUpdateSearchQuery: (String) -> Unit,
     onRefreshCategorySeries: (String, String) -> Unit,
     onLoadAllSeries: (Boolean) -> Unit,
@@ -181,9 +193,11 @@ fun SeriesCatalogScreen(
         }
     }
 
-    LaunchedEffect(infoNoticeMessage) {
-        if (infoNoticeMessage != null) {
-            delay(3500)
+    // Exibe avisos de episódios selecionados ou notificações do sistema
+    val displayNoticeMsg = uiState.episodeNoticeMessage ?: infoNoticeMessage
+    LaunchedEffect(displayNoticeMsg) {
+        if (displayNoticeMsg != null) {
+            delay(4000)
             infoNoticeMessage = null
         }
     }
@@ -207,6 +221,20 @@ fun SeriesCatalogScreen(
         rawDisplaySeries.filter { item ->
             item.name.contains(uiState.seriesSearchQuery, ignoreCase = true)
         }
+    }
+
+    val currentSelectedSeriesObj = uiState.selectedSeriesId?.let { seriesId ->
+        rawDisplaySeries.firstOrNull { it.seriesId == seriesId }
+            ?: uiState.allSeriesStreams.firstOrNull { it.seriesId == seriesId }
+            ?: uiState.seriesStreamsMap.values.flatten().firstOrNull { it.seriesId == seriesId }
+    }
+
+    val seriesCategoryObj = currentSelectedSeriesObj?.categoryId?.let { catId ->
+        uiState.seriesCategories.firstOrNull { it.id == catId }
+    }
+
+    val seriesDetailsObj = uiState.selectedSeriesId?.let { seriesId ->
+        uiState.seriesDetailsMap[seriesId]
     }
 
     Box(
@@ -244,7 +272,13 @@ fun SeriesCatalogScreen(
                         TvSideNavItem.HOME -> onOpenNavSection(AppNavSection.HOME)
                         TvSideNavItem.LIVE -> onOpenNavSection(AppNavSection.LIVE_TV)
                         TvSideNavItem.VOD -> onOpenNavSection(AppNavSection.VOD)
-                        TvSideNavItem.SERIES -> selectedNavItem = TvSideNavItem.SERIES
+                        TvSideNavItem.SERIES -> {
+                            if (uiState.isViewingSeriesDetails) {
+                                onCloseDetailsAndReturnToCatalog()
+                            } else {
+                                selectedNavItem = TvSideNavItem.SERIES
+                            }
+                        }
                         TvSideNavItem.REFRESH -> {
                             if (!uiState.isLoadingSeriesCategories) {
                                 onRefreshCategories()
@@ -272,8 +306,8 @@ fun SeriesCatalogScreen(
                 )
 
                 // Mensagem Informativa Temporária
-                AnimatedVisibility(visible = infoNoticeMessage != null) {
-                    val msg = infoNoticeMessage ?: ""
+                AnimatedVisibility(visible = displayNoticeMsg != null) {
+                    val msg = displayNoticeMsg ?: ""
                     Surface(
                         color = TvSurfaceVariant,
                         shape = RoundedCornerShape(10.dp),
@@ -302,112 +336,135 @@ fun SeriesCatalogScreen(
                     }
                 }
 
-                // FAIXA DE BUSCA DE SÉRIES
-                OutlinedTextField(
-                    value = uiState.seriesSearchQuery,
-                    onValueChange = onUpdateSearchQuery,
-                    textStyle = TextStyle(
-                        fontSize = 13.sp,
-                        color = TvTextPrimary,
-                        fontWeight = FontWeight.Medium
-                    ),
-                    placeholder = {
-                        Text(
-                            text = "Pesquisar séries no catálogo...",
-                            fontSize = 13.sp,
-                            color = TvTextMuted,
-                            fontWeight = FontWeight.Medium
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Buscar",
-                            tint = TvSecondaryBlue,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        if (uiState.seriesSearchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = { onUpdateSearchQuery("") },
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Clear,
-                                    contentDescription = "Limpar busca",
-                                    tint = TvTextMuted,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                if (uiState.isViewingSeriesDetails && currentSelectedSeriesObj != null) {
+                    // MODO TELA PRÓPRIA DE DETALHES DA SÉRIE (Etapa 10.2)
+                    val activeSeasonNum = uiState.selectedSeriesId?.let { sId ->
+                        uiState.selectedSeasonNumMap[sId]
+                    } ?: seriesDetailsObj?.seasons?.firstOrNull()?.seasonNumber ?: 1
+
+                    SeriesDetailsFullView(
+                        series = currentSelectedSeriesObj,
+                        categoryObj = seriesCategoryObj,
+                        details = seriesDetailsObj,
+                        selectedSeasonNum = activeSeasonNum,
+                        selectedEpisodeId = uiState.selectedEpisodeId,
+                        isLoadingDetails = uiState.isLoadingSeriesDetails,
+                        errorMessage = uiState.seriesDetailsErrorMessage,
+                        onBackToCatalog = onCloseDetailsAndReturnToCatalog,
+                        onSelectSeason = { seasonNum ->
+                            uiState.selectedSeriesId?.let { sId ->
+                                onSelectSeason(sId, seasonNum)
                             }
-                        }
-                    },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = TvFocusBorder,
-                        unfocusedBorderColor = TvSurfaceVariant,
-                        focusedContainerColor = TvCardBackground,
-                        unfocusedContainerColor = TvCardBackground,
-                        focusedTextColor = TvTextPrimary,
-                        unfocusedTextColor = TvTextPrimary
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 50.dp)
-                )
-
-                // CATÁLOGO EM 2 COLUNAS (Categorias + Grid de Capas)
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        // Coluna 1: Categorias de Séries
-                        SeriesCategoryListPanel(
-                            categories = uiState.seriesCategories,
-                            selectedCategoryId = uiState.selectedSeriesCategoryId,
-                            isLoading = uiState.isLoadingSeriesCategories,
-                            errorMessage = uiState.seriesCategoriesErrorMessage,
-                            onSelectCategory = onSelectCategory,
-                            onRefreshCategories = onRefreshCategories,
-                            modifier = Modifier
-                                .width(260.dp)
-                                .fillMaxHeight()
-                        )
-
-                        // Coluna 2: Grid de Capas do Catálogo de Séries
-                        SeriesCatalogGridPanel(
-                            selectedCategory = selectedCategoryObj,
-                            rawSeriesList = rawDisplaySeries,
-                            filteredSeriesList = filteredDisplaySeries,
-                            isLoading = if (isGlobalSearchActive) uiState.isLoadingAllSeriesStreams else isCategoryLoading,
-                            errorMessage = if (isGlobalSearchActive) uiState.allSeriesStreamsErrorMessage else selectedCategoryObj?.let { uiState.seriesStreamsErrorMap[it.id] },
-                            isGlobalSearchActive = isGlobalSearchActive,
-                            selectedSeriesId = uiState.selectedSeriesId,
-                            onSelectSeries = { seriesId ->
-                                onSelectSeries(seriesId)
-                                val seriesItem = filteredDisplaySeries.firstOrNull { it.seriesId == seriesId }
-                                val nameStr = seriesItem?.name ?: seriesId
-                                infoNoticeMessage = "● Série Selecionada: $nameStr (Episódios e Temporadas serão ativados na próxima etapa)"
-                            },
-                            onRetrySeries = {
-                                if (isGlobalSearchActive) {
-                                    onLoadAllSeries(true)
-                                } else {
-                                    selectedCategoryObj?.let { cat ->
-                                        onRefreshCategorySeries(cat.id, cat.name)
-                                    }
+                        },
+                        onSelectEpisode = onSelectEpisode,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                } else {
+                    // MODO CATÁLOGO EM 2 COLUNAS (Categorias + Grid de Capas)
+                    OutlinedTextField(
+                        value = uiState.seriesSearchQuery,
+                        onValueChange = onUpdateSearchQuery,
+                        textStyle = TextStyle(
+                            fontSize = 13.sp,
+                            color = TvTextPrimary,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        placeholder = {
+                            Text(
+                                text = "Pesquisar séries no catálogo...",
+                                fontSize = 13.sp,
+                                color = TvTextMuted,
+                                fontWeight = FontWeight.Medium
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Buscar",
+                                tint = TvSecondaryBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (uiState.seriesSearchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { onUpdateSearchQuery("") },
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Clear,
+                                        contentDescription = "Limpar busca",
+                                        tint = TvTextMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        )
+                            }
+                        },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = TvFocusBorder,
+                            unfocusedBorderColor = TvSurfaceVariant,
+                            focusedContainerColor = TvCardBackground,
+                            unfocusedContainerColor = TvCardBackground,
+                            focusedTextColor = TvTextPrimary,
+                            unfocusedTextColor = TvTextPrimary
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                    )
+
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            // Coluna 1: Categorias de Séries
+                            SeriesCategoryListPanel(
+                                categories = uiState.seriesCategories,
+                                selectedCategoryId = uiState.selectedSeriesCategoryId,
+                                isLoading = uiState.isLoadingSeriesCategories,
+                                errorMessage = uiState.seriesCategoriesErrorMessage,
+                                onSelectCategory = onSelectCategory,
+                                onRefreshCategories = onRefreshCategories,
+                                modifier = Modifier
+                                    .width(260.dp)
+                                    .fillMaxHeight()
+                            )
+
+                            // Coluna 2: Grid de Capas do Catálogo de Séries
+                            SeriesCatalogGridPanel(
+                                selectedCategory = selectedCategoryObj,
+                                rawSeriesList = rawDisplaySeries,
+                                filteredSeriesList = filteredDisplaySeries,
+                                isLoading = if (isGlobalSearchActive) uiState.isLoadingAllSeriesStreams else isCategoryLoading,
+                                errorMessage = if (isGlobalSearchActive) uiState.allSeriesStreamsErrorMessage else selectedCategoryObj?.let { uiState.seriesStreamsErrorMap[it.id] },
+                                isGlobalSearchActive = isGlobalSearchActive,
+                                selectedSeriesId = uiState.selectedSeriesId,
+                                onSelectSeries = { seriesId ->
+                                    onSelectSeriesAndShowDetails(seriesId)
+                                },
+                                onRetrySeries = {
+                                    if (isGlobalSearchActive) {
+                                        onLoadAllSeries(true)
+                                    } else {
+                                        selectedCategoryObj?.let { cat ->
+                                            onRefreshCategorySeries(cat.id, cat.name)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
+                        }
                     }
                 }
             }
@@ -865,6 +922,456 @@ private fun SeriesCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * TELA PRÓPRIA DE DETALHES DA SÉRIE SELECIONADA (Etapa 10.2)
+ * Exibe temporadas, episódios agrupados por temporada obtidos via get_series_info e sinopse.
+ */
+@Composable
+private fun SeriesDetailsFullView(
+    series: SeriesItem,
+    categoryObj: XtreamCategorySummary?,
+    details: SeriesDetails?,
+    selectedSeasonNum: Int,
+    selectedEpisodeId: String?,
+    isLoadingDetails: Boolean,
+    errorMessage: String?,
+    onBackToCatalog: () -> Unit,
+    onSelectSeason: (Int) -> Unit,
+    onSelectEpisode: (String, String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scrollState = rememberScrollState()
+    val seasonScrollState = rememberScrollState()
+
+    val coverUrl = details?.cover ?: series.cover
+    val coverBitmap = rememberAsyncSeriesCover(coverUrl)
+
+    val seasonsList = details?.seasons.orEmpty()
+    val episodesForSeason = details?.episodesBySeason?.get(selectedSeasonNum).orEmpty()
+
+    Surface(
+        modifier = modifier,
+        color = TvCardBackground,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, TvSurfaceVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Barra Superior da Tela de Detalhes (Botão Voltar ao Catálogo)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    color = TvSurfaceVariant,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.clickable { onBackToCatalog() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Voltar",
+                            tint = TvSecondaryBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "◄ Voltar ao Catálogo de Séries",
+                            color = TvSecondaryBlue,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                if (isLoadingDetails) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            color = TvSecondaryBlue,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Carregando temporadas e episódios...",
+                            color = TvTextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+
+            // Área Principal de Detalhes Widescreen (Capa + Informações + Temporadas + Episódios)
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState),
+                horizontalArrangement = Arrangement.spacedBy(24.dp)
+            ) {
+                // Cartaz / Capa da Série (Lado Esquerdo, ~240dp x 360dp)
+                Box(
+                    modifier = Modifier
+                        .width(240.dp)
+                        .height(360.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF141A28)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (coverBitmap != null) {
+                        Image(
+                            bitmap = coverBitmap,
+                            contentDescription = series.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Default.Tv,
+                                contentDescription = series.name,
+                                tint = TvSecondaryBlue,
+                                modifier = Modifier.size(54.dp)
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Sem Capa",
+                                color = TvTextMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+
+                // Informações Detalhadas, Temporadas e Episódios (Lado Direito)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    // Título da Série
+                    Text(
+                        text = details?.title ?: series.name,
+                        color = TvTextPrimary,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    // Faixa de Badges e Metadados (Avaliação, Ano, Gênero, Total de Temporadas)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val ratingVal = details?.rating ?: series.rating
+                        if (!ratingVal.isNullOrBlank()) {
+                            Surface(
+                                color = TvSurfaceVariant,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = "Nota",
+                                        tint = Color(0xFFFFD700),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = ratingVal,
+                                        color = TvTextPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        val relDate = details?.releaseDate ?: series.releaseDate
+                        if (!relDate.isNullOrBlank()) {
+                            Surface(
+                                color = TvSurfaceVariant,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = relDate,
+                                    color = TvTextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        val genreStr = details?.genre ?: series.genre
+                        if (!genreStr.isNullOrBlank()) {
+                            Surface(
+                                color = TvSurfaceVariant,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = genreStr,
+                                    color = TvSecondaryBlue,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        if (seasonsList.isNotEmpty()) {
+                            Surface(
+                                color = TvSurfaceVariant,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "${seasonsList.size} temporadas",
+                                    color = TvTextMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Sinopse / Plot da Série
+                    val plotStr = details?.plot ?: series.plot
+                    if (!plotStr.isNullOrBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Sinopse",
+                                color = TvTextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = plotStr,
+                                color = TvTextSecondary,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp
+                            )
+                        }
+                    }
+
+                    // SELEÇÃO DE TEMPORADAS (CHIPS SCROLLABLE)
+                    if (seasonsList.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Temporadas",
+                                color = TvTextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(seasonScrollState),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                seasonsList.forEach { season ->
+                                    val isSelected = season.seasonNumber == selectedSeasonNum
+                                    val bg = if (isSelected) TvSecondaryBlue else TvSurfaceVariant
+                                    val textColor = if (isSelected) Color.White else TvTextPrimary
+
+                                    Surface(
+                                        color = bg,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.clickable { onSelectSeason(season.seasonNumber) }
+                                    ) {
+                                        Text(
+                                            text = "${season.name} (${season.episodeCount})",
+                                            color = textColor,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // LISTAGEM DOS EPISÓDIOS DA TEMPORADA SELECIONADA
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Episódios (${episodesForSeason.size})",
+                            color = TvTextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        when {
+                            isLoadingDetails && episodesForSeason.isEmpty() -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(100.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = TvSecondaryBlue,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
+                            errorMessage != null && episodesForSeason.isEmpty() -> {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Warning,
+                                        contentDescription = null,
+                                        tint = StatusErrorText,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = errorMessage,
+                                        color = TvTextSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                            episodesForSeason.isEmpty() -> {
+                                Text(
+                                    text = "Nenhum episódio encontrado nesta temporada.",
+                                    color = TvTextMuted,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                )
+                            }
+                            else -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    episodesForSeason.forEach { episode ->
+                                        val isSelected = episode.id == selectedEpisodeId
+                                        EpisodeCard(
+                                            episode = episode,
+                                            isSelected = isSelected,
+                                            onClick = { onSelectEpisode(episode.id, "E${episode.episodeNum} - ${episode.title}") }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * CARTÃO INDIVIDUAL DE EPISÓDIO
+ */
+@Composable
+private fun EpisodeCard(
+    episode: EpisodeItem,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg = if (isSelected) TvSurface else TvCardBackground
+    val border = if (isSelected) TvFocusBorder else TvSurfaceVariant
+    val thumbBitmap = rememberAsyncSeriesCover(episode.image)
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .border(if (isSelected) 1.5.dp else 1.dp, border, RoundedCornerShape(10.dp))
+            .clickable { onClick() },
+        color = bg,
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Thumb / Capa do Episódio (16:9 ou 2:3)
+            Box(
+                modifier = Modifier
+                    .size(width = 100.dp, height = 60.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF141A28)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (thumbBitmap != null) {
+                    Image(
+                        bitmap = thumbBitmap,
+                        contentDescription = episode.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = episode.title,
+                        tint = TvSecondaryBlue,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+
+            // Título, Número e Metadados do Episódio
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "E${episode.episodeNum} • ${episode.title}",
+                        color = if (isSelected) TvSecondaryBlue else TvTextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    if (!episode.duration.isNullOrBlank()) {
+                        Text(
+                            text = episode.duration,
+                            color = TvTextMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                if (!episode.plot.isNullOrBlank()) {
+                    Text(
+                        text = episode.plot,
+                        color = TvTextSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

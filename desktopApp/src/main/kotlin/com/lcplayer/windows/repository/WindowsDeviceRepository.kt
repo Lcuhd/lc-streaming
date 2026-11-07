@@ -9,6 +9,7 @@ import com.lcplayer.windows.model.ListStatus
 import com.lcplayer.windows.model.LiveCategoriesResult
 import com.lcplayer.windows.model.LiveStreamsResult
 import com.lcplayer.windows.model.SeriesCategoriesResult
+import com.lcplayer.windows.model.SeriesDetailsResult
 import com.lcplayer.windows.model.SeriesStreamsResult
 import com.lcplayer.windows.model.ShortEpgFetchResult
 import com.lcplayer.windows.model.VodCategoriesResult
@@ -63,7 +64,7 @@ sealed class DeviceCheckResult {
  *      exclusivamente em memória dentro da camada do repositório para listas com status ACTIVE.
  *    - Listas com status bloqueado ou vencido NÃO mantêm credenciais armazenadas na memória.
  *    - Resolve DNS, username e password exclusivamente no repositório ao realizar chamadas Xtream.
- *    - Expõe para a UI e ViewModel estritamente metadados seguros através de DeviceListSummary, LiveCategoriesResult, LiveStreamsResult, ShortEpgFetchResult, VodCategoriesResult, VodStreamsResult, VodDetailsResult, SeriesCategoriesResult e SeriesStreamsResult.
+ *    - Expõe para a UI e ViewModel estritamente metadados seguros através de DeviceListSummary, LiveCategoriesResult, LiveStreamsResult, ShortEpgFetchResult, VodCategoriesResult, VodStreamsResult, VodDetailsResult, SeriesCategoriesResult, SeriesStreamsResult e SeriesDetailsResult.
  * 3. IDENTIFICAÇÃO E AUTORIZAÇÃO ESTRITA DE LISTAS:
  *    - Exige um ID não vazio estrito para consultas de conteúdo Xtream.
  *    - Rejeita consultas se a lista não existir em memória, estiver inativa/bloqueada ou sem credenciais.
@@ -746,6 +747,48 @@ class WindowsDeviceRepository(
                 displayMessage = "Autorização da lista foi revogada durante a consulta",
                 categoryId = "ALL"
             )
+        }
+
+        result
+    }
+
+    /**
+     * Consulta os detalhes completos de uma Série com temporadas e episódios (action=get_series_info) na lista ativamente selecionada.
+     * Valida o status da lista e a exata identidade de credenciais antes e após a requisição para impedir o vazamento de respostas se a autorização for revogada ou alterada.
+     */
+    suspend fun fetchSeriesDetailsForSeries(
+        listId: String,
+        seriesId: String
+    ): SeriesDetailsResult = withContext(ioDispatcher) {
+        if (listId.isBlank() || seriesId.isBlank()) {
+            return@withContext SeriesDetailsResult.Error("Identificador de lista ou série não fornecido")
+        }
+
+        val targetList = inMemoryLists.firstOrNull { it.id == listId && it.status == ListStatus.ACTIVE }
+            ?: return@withContext SeriesDetailsResult.Error("Lista selecionada não encontrada ou não autorizada")
+
+        val initialDns = targetList.dns
+        val initialUsername = targetList.username
+        val initialPassword = targetList.password
+
+        if (initialDns.isBlank() || initialUsername.isBlank() || initialPassword.isBlank()) {
+            return@withContext SeriesDetailsResult.Error("Credenciais da lista incompletas")
+        }
+
+        val result = xtreamSeriesClient.fetchSeriesDetails(
+            dns = initialDns,
+            username = initialUsername,
+            password = initialPassword,
+            seriesId = seriesId
+        )
+
+        val currentList = inMemoryLists.firstOrNull { it.id == listId && it.status == ListStatus.ACTIVE }
+        if (currentList == null ||
+            currentList.dns != initialDns ||
+            currentList.username != initialUsername ||
+            currentList.password != initialPassword
+        ) {
+            return@withContext SeriesDetailsResult.Error("Autorização da lista foi revogada durante a consulta")
         }
 
         result

@@ -2305,4 +2305,209 @@ class ActivationViewModelTest {
             assertEquals("Breaking Bad", seriesList[0].name)
         }
     }
+
+    @Test
+    fun testSelectSeriesAndShowDetailsNavigatesToDetailsAndLoadsSeriesInfo() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "10", "category_name": "Drama"}]""")
+            )
+            viewModel.openNavSection(AppNavSection.SERIES)
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"series_id": "801", "name": "Breaking Bad", "category_id": "10"}]""")
+            )
+            viewModel.loadSeriesForCategory("10", "Drama")
+
+            // Enfileira a resposta do get_series_info
+            val seriesInfoJson = """
+            {
+              "info": {
+                "name": "Breaking Bad",
+                "plot": "Sinopse da série."
+              },
+              "seasons": [
+                {"season_number": 1, "name": "Temporada 1"}
+              ],
+              "episodes": {
+                "1": [
+                  {"id": "ep101", "episode_num": 1, "title": "Piloto"}
+                ]
+              }
+            }
+            """.trimIndent()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(seriesInfoJson)
+            )
+
+            viewModel.selectSeriesAndShowDetails("801")
+
+            val state = viewModel.uiState.value
+            assertTrue(state.isViewingSeriesDetails)
+            assertEquals("801", state.selectedSeriesId)
+
+            val details = state.seriesDetailsMap["801"]
+            assertNotNull(details)
+            assertEquals("Breaking Bad", details.title)
+            assertEquals(1, state.selectedSeasonNumMap["801"])
+
+            // Seleciona um episódio e valida a mensagem
+            viewModel.selectEpisode("ep101", "E01 - Piloto")
+            assertEquals("ep101", viewModel.uiState.value.selectedEpisodeId)
+            assertNotNull(viewModel.uiState.value.episodeNoticeMessage)
+
+            // Retorna ao catálogo
+            viewModel.closeSeriesDetailsAndReturnToCatalog()
+            assertFalse(viewModel.uiState.value.isViewingSeriesDetails)
+            assertEquals("801", viewModel.uiState.value.selectedSeriesId)
+        }
+    }
+
+    @Test
+    fun testLoadSeriesDetailsPreventsDuplicateInFlightRequests() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "10", "category_name": "Drama"}]""")
+            )
+            viewModel.openNavSection(AppNavSection.SERIES)
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"series_id": "801", "name": "Breaking Bad", "category_id": "10"}]""")
+            )
+            viewModel.loadSeriesForCategory("10", "Drama")
+
+            val seriesInfoJson = """
+            {
+              "info": {"name": "Breaking Bad"},
+              "seasons": [{"season_number": 1}],
+              "episodes": {"1": [{"id": "ep101", "episode_num": 1, "title": "Piloto"}]}
+            }
+            """.trimIndent()
+
+            // Enfileira com delay de resposta para simular a requisição travada em voo no servidor
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(seriesInfoJson)
+                    .setBodyDelay(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+            )
+
+            val initialRequestsCount = mockWebServer.requestCount
+
+            // Chama duas vezes concorrentes para a mesma série
+            viewModel.selectSeriesAndShowDetails("801")
+            viewModel.loadSeriesDetails("801")
+
+            val newRequestsCount = mockWebServer.requestCount
+            // Confirma que APENAS 1 requisição HTTP adicional foi enviada ao servidor mock
+            assertEquals(initialRequestsCount + 1, newRequestsCount)
+        }
+    }
+
+    @Test
+    fun testSeriesDetailsCacheIsIsolatedByListId() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr1", "password": "pwd1", "status": "active"}, {"id": "102", "title": "Lista 2", "dns": "$serverUrl", "username": "usr2", "password": "pwd2", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "10", "category_name": "Drama"}]""")
+            )
+            viewModel.openNavSection(AppNavSection.SERIES)
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"series_id": "801", "name": "Breaking Bad", "category_id": "10"}]""")
+            )
+            viewModel.loadSeriesForCategory("10", "Drama")
+
+            val seriesInfoLista1 = """
+            {
+              "info": {"name": "Breaking Bad Lista 1"},
+              "seasons": [{"season_number": 1}],
+              "episodes": {"1": [{"id": "ep101", "episode_num": 1, "title": "Piloto 1"}]}
+            }
+            """.trimIndent()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(seriesInfoLista1)
+            )
+
+            viewModel.selectSeriesAndShowDetails("801")
+            assertEquals("Breaking Bad Lista 1", viewModel.uiState.value.seriesDetailsMap["801"]?.title)
+
+            // Troca para a Lista 102
+            viewModel.selectListAndOpenHome("102")
+
+            // Confirma que o cache da Lista 101 foi limpo e zerado para a nova lista
+            assertNull(viewModel.uiState.value.seriesDetailsMap["801"])
+        }
+    }
 }

@@ -1,6 +1,10 @@
 package com.lcplayer.windows.network
 
+import com.lcplayer.windows.model.EpisodeItem
+import com.lcplayer.windows.model.SeasonItem
 import com.lcplayer.windows.model.SeriesCategoriesResult
+import com.lcplayer.windows.model.SeriesDetails
+import com.lcplayer.windows.model.SeriesDetailsResult
 import com.lcplayer.windows.model.SeriesItem
 import com.lcplayer.windows.model.SeriesStreamsResult
 import com.lcplayer.windows.model.XtreamCategorySummary
@@ -9,23 +13,24 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONException
+import org.json.JSONObject
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
 /**
- * Cliente HTTP responsável por consultar categorias de Séries (get_series_categories)
- * e o catálogo de Séries (get_series) na API do Xtream Codes.
+ * Cliente HTTP responsável por consultar categorias de Séries (get_series_categories),
+ * o catálogo de Séries (get_series) e os detalhes com temporadas e episódios (get_series_info)
+ * na API do Xtream Codes.
  *
  * Diretrizes de Segurança e Resiliência:
  * 1. ISOLAMENTO DE CREDENCIAIS:
  *    - NUNCA expõe em logs ou mensagens de erro credenciais (username, password) ou URLs completas com tokens.
  * 2. CARREGAMENTO RESILIENTE:
- *    - Processa respostas em JSONArray de forma tolerante a falhas individuais por elemento.
- *    - Suporta 'series_id', 'name', 'cover', 'rating', 'genre', 'releaseDate' e 'category_id'.
+ *    - Processa respostas em JSONArray/JSONObject de forma tolerante a falhas por elemento.
+ *    - Ordena temporadas e episódios numericamente.
  * 3. FILTRAGEM ESTRITA DE CATEGORIA:
  *    - Valida e filtra as séries localmente por category_id para garantir isolamento da categoria selecionada.
- *    - NUNCA retorna séries pertencentes a outras categorias.
  *    - Aplica a mesma estratégia de fallback do LC Player Android.
  */
 class XtreamSeriesClient(
@@ -36,7 +41,7 @@ class XtreamSeriesClient(
         private fun createDefaultOkHttpClient(): OkHttpClient {
             return OkHttpClient.Builder()
                 .connectTimeout(12, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .retryOnConnectionFailure(true)
                 .build()
@@ -77,6 +82,25 @@ class XtreamSeriesClient(
                 }
 
                 builder.build().toString()
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun buildSeriesInfoUrl(dns: String, username: String, password: String, seriesId: String): String? {
+            if (dns.isBlank() || username.isEmpty() || password.isEmpty() || seriesId.isBlank()) return null
+            val baseUrl = dns.trim().toHttpUrlOrNull() ?: return null
+            if (baseUrl.scheme != "http" && baseUrl.scheme != "https") return null
+
+            return try {
+                baseUrl.newBuilder()
+                    .addPathSegment("player_api.php")
+                    .addQueryParameter("username", username)
+                    .addQueryParameter("password", password)
+                    .addQueryParameter("action", "get_series_info")
+                    .addQueryParameter("series_id", seriesId.trim())
+                    .build()
+                    .toString()
             } catch (_: Exception) {
                 null
             }
@@ -261,6 +285,207 @@ class XtreamSeriesClient(
         } catch (_: Exception) {
             SeriesStreamsResult.NetworkError("Erro inesperado ao consultar catálogo de Séries", categoryId = "ALL")
         }
+    }
+
+    /**
+     * Consulta os detalhes completos de uma série com temporadas e episódios (action=get_series_info).
+     */
+    fun fetchSeriesDetails(
+        dns: String,
+        username: String,
+        password: String,
+        seriesId: String
+    ): SeriesDetailsResult {
+        if (seriesId.isBlank()) {
+            return SeriesDetailsResult.Error("Identificador da série não informado")
+        }
+
+        val requestUrl = buildSeriesInfoUrl(dns, username, password, seriesId)
+            ?: return SeriesDetailsResult.Error("Parâmetros da requisição de detalhes inválidos")
+
+        val request = Request.Builder()
+            .url(requestUrl)
+            .addHeader("User-Agent", "LCPlayer/1.0 (Windows Desktop)")
+            .get()
+            .build()
+
+        return try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return SeriesDetailsResult.Error("Servidor retornou erro HTTP ${response.code} ao carregar episódios")
+                }
+
+                val bodyStr = response.body?.string().orEmpty().trim()
+                if (bodyStr.isBlank() || bodyStr == "[]") {
+                    return SeriesDetailsResult.Error("Nenhum detalhe ou episódio retornado pelo servidor")
+                }
+
+                parseSeriesDetailsJson(bodyStr, seriesId)
+            }
+        } catch (_: SocketTimeoutException) {
+            SeriesDetailsResult.Error("Tempo limite excedido ao consultar episódios da série")
+        } catch (_: IOException) {
+            SeriesDetailsResult.Error("Erro de conexão ao consultar episódios da série")
+        } catch (_: Exception) {
+            SeriesDetailsResult.Error("Erro inesperado ao consultar episódios da série")
+        }
+    }
+
+    private fun parseSeriesDetailsJson(rawBody: String, seriesId: String): SeriesDetailsResult {
+        return try {
+            if (!rawBody.startsWith("{")) {
+                return SeriesDetailsResult.Error("Resposta de detalhes em formato incompatível")
+            }
+
+            val rootObj = JSONObject(rawBody)
+
+            // 1. Informações básicas da Série
+            val infoObj = rootObj.optJSONObject("info")
+            val title = infoObj?.optString("name")?.ifBlank { infoObj.optString("title") }?.trim()
+                ?.ifBlank { "Série $seriesId" } ?: "Série $seriesId"
+
+            val coverRaw = infoObj?.optString("cover")?.ifBlank { infoObj.optString("stream_icon") }?.trim().orEmpty()
+            val cover = if (coverRaw.isNotBlank() && coverRaw != "null") coverRaw else null
+            val backdropRaw = infoObj?.optString("backdrop_path")?.ifBlank { infoObj.optString("backdrop") }?.trim().orEmpty()
+            val backdrop = if (backdropRaw.isNotBlank() && backdropRaw != "null") backdropRaw else null
+
+            val plot = infoObj?.optString("plot")?.trim()?.ifBlank { null }
+            val rating = infoObj?.optString("rating")?.trim()?.ifBlank { null }
+            val genre = infoObj?.optString("genre")?.trim()?.ifBlank { null }
+            val releaseDate = infoObj?.optString("releaseDate")?.ifBlank { infoObj.optString("release_date") }?.trim()?.ifBlank { null }
+
+            // 2. Mapeamento de Episódios por Temporada
+            val episodesBySeason = mutableMapOf<Int, MutableList<EpisodeItem>>()
+
+            val episodesObj = rootObj.optJSONObject("episodes")
+            if (episodesObj != null) {
+                val keys = episodesObj.keys()
+                while (keys.hasNext()) {
+                    val seasonKeyStr = keys.next()
+                    val seasonNum = seasonKeyStr.toIntOrNull() ?: continue
+                    val episodeArray = episodesObj.optJSONArray(seasonKeyStr) ?: continue
+
+                    val listForSeason = episodesBySeason.getOrPut(seasonNum) { mutableListOf() }
+                    for (i in 0 until episodeArray.length()) {
+                        val epObj = episodeArray.optJSONObject(i) ?: continue
+                        val item = parseSingleEpisodeObject(epObj, seasonNum)
+                        if (item != null) {
+                            listForSeason.add(item)
+                        }
+                    }
+                }
+            } else {
+                val episodesArray = rootObj.optJSONArray("episodes")
+                if (episodesArray != null) {
+                    for (i in 0 until episodesArray.length()) {
+                        val epObj = episodesArray.optJSONObject(i) ?: continue
+                        val sNum = epObj.optInt("season", epObj.optInt("season_num", 1))
+                        val item = parseSingleEpisodeObject(epObj, sNum)
+                        if (item != null) {
+                            episodesBySeason.getOrPut(sNum) { mutableListOf() }.add(item)
+                        }
+                    }
+                }
+            }
+
+            // Ordena os episódios de cada temporada numericamente
+            for ((key, list) in episodesBySeason) {
+                episodesBySeason[key] = list.sortedBy { it.episodeNum }.toMutableList()
+            }
+
+            // 3. Temporadas (da chave "seasons" ou geradas dinamicamente)
+            val seasonsList = mutableListOf<SeasonItem>()
+            val seasonsArray = rootObj.optJSONArray("seasons")
+
+            if (seasonsArray != null && seasonsArray.length() > 0) {
+                for (i in 0 until seasonsArray.length()) {
+                    val sObj = seasonsArray.optJSONObject(i) ?: continue
+                    val sNum = sObj.optInt("season_number", sObj.optInt("season", i + 1))
+                    val sName = sObj.optString("name").ifBlank {
+                        if (sNum == 0) "Especiais" else "Temporada $sNum"
+                    }
+                    val sCount = sObj.optInt("episode_count", episodesBySeason[sNum]?.size ?: 0)
+                    val sCoverRaw = sObj.optString("cover").trim()
+                    val sCover = if (sCoverRaw.isNotBlank() && sCoverRaw != "null") sCoverRaw else cover
+
+                    seasonsList.add(
+                        SeasonItem(
+                            seasonNumber = sNum,
+                            name = sName,
+                            episodeCount = sCount,
+                            airDate = sObj.optString("air_date").ifBlank { null },
+                            cover = sCover
+                        )
+                    )
+                }
+            }
+
+            // Se o objeto 'seasons' veio vazio, constrói dinamicamente a partir das temporadas encontradas nos episódios
+            if (seasonsList.isEmpty() && episodesBySeason.isNotEmpty()) {
+                val sortedSeasonNums = episodesBySeason.keys.sorted()
+                for (sNum in sortedSeasonNums) {
+                    val epCount = episodesBySeason[sNum]?.size ?: 0
+                    seasonsList.add(
+                        SeasonItem(
+                            seasonNumber = sNum,
+                            name = if (sNum == 0) "Especiais" else "Temporada $sNum",
+                            episodeCount = epCount,
+                            cover = cover
+                        )
+                    )
+                }
+            }
+
+            // Ordena as temporadas numericamente (colocando temporada 0 / Especiais ao final se desejado)
+            val sortedSeasons = seasonsList.sortedBy { if (it.seasonNumber == 0) 999 else it.seasonNumber }
+
+            SeriesDetailsResult.Success(
+                SeriesDetails(
+                    seriesId = seriesId,
+                    title = title,
+                    cover = cover,
+                    backdrop = backdrop,
+                    plot = plot,
+                    rating = rating,
+                    genre = genre,
+                    releaseDate = releaseDate,
+                    seasons = sortedSeasons,
+                    episodesBySeason = episodesBySeason
+                )
+            )
+        } catch (_: Exception) {
+            SeriesDetailsResult.Error("Resposta de detalhes em formato incompatível")
+        }
+    }
+
+    private fun parseSingleEpisodeObject(obj: JSONObject, seasonNum: Int): EpisodeItem? {
+        val id = obj.optString("id").ifBlank { obj.optString("episode_id") }.trim()
+        if (id.isBlank()) return null
+
+        val episodeNum = obj.optInt("episode_num", obj.optInt("episode", 1))
+        val title = obj.optString("title").ifBlank { obj.optString("name") }.trim().ifBlank { "Episódio $episodeNum" }
+        val containerExt = obj.optString("container_extension").ifBlank { "mkv" }.trim()
+
+        val infoObj = obj.optJSONObject("info")
+        val plot = infoObj?.optString("plot")?.ifBlank { obj.optString("plot") }?.trim()?.ifBlank { null }
+        val imageRaw = infoObj?.optString("movie_image")?.ifBlank { obj.optString("cover") }?.trim().orEmpty()
+        val image = if (imageRaw.isNotBlank() && imageRaw != "null") imageRaw else null
+        val duration = infoObj?.optString("duration")?.ifBlank { obj.optString("duration") }?.trim()?.ifBlank { null }
+        val rating = infoObj?.optString("rating")?.ifBlank { obj.optString("rating") }?.trim()?.ifBlank { null }
+        val releaseDate = infoObj?.optString("release_date")?.ifBlank { obj.optString("releaseDate") }?.trim()?.ifBlank { null }
+
+        return EpisodeItem(
+            id = id,
+            episodeNum = episodeNum,
+            seasonNum = seasonNum,
+            title = title,
+            containerExtension = containerExt,
+            plot = plot,
+            image = image,
+            duration = duration,
+            rating = rating,
+            releaseDate = releaseDate
+        )
     }
 
     private fun parseSeriesJsonArray(jsonArray: JSONArray, fallbackCategoryId: String): List<SeriesItem> {

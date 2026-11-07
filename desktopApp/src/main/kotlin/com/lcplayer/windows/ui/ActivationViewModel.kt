@@ -9,6 +9,8 @@ import com.lcplayer.windows.model.LiveCategoriesResult
 import com.lcplayer.windows.model.LiveStreamChannelSummary
 import com.lcplayer.windows.model.LiveStreamsResult
 import com.lcplayer.windows.model.SeriesCategoriesResult
+import com.lcplayer.windows.model.SeriesDetails
+import com.lcplayer.windows.model.SeriesDetailsResult
 import com.lcplayer.windows.model.SeriesItem
 import com.lcplayer.windows.model.SeriesStreamsResult
 import com.lcplayer.windows.model.ShortEpgFetchResult
@@ -84,7 +86,7 @@ data class ActivationUiState(
     val isLoadingVodDetails: Boolean = false,
     val vodDetailsErrorMessage: String? = null,
     val isPlayingVodMovie: Boolean = false,
-    // --- Campos de Séries por Categoria (Etapa 10.1) ---
+    // --- Campos de Séries por Categoria (Etapa 10.1 / 10.2) ---
     val seriesCategories: List<XtreamCategorySummary> = emptyList(),
     val selectedSeriesCategoryId: String? = null,
     val isLoadingSeriesCategories: Boolean = false,
@@ -98,6 +100,14 @@ data class ActivationUiState(
     val hasLoadedAllSeriesStreams: Boolean = false,
     val isLoadingAllSeriesStreams: Boolean = false,
     val allSeriesStreamsErrorMessage: String? = null,
+    // --- Detalhes, Temporadas e Episódios de Séries (Etapa 10.2) ---
+    val seriesDetailsMap: Map<String, SeriesDetails> = emptyMap(),
+    val selectedSeasonNumMap: Map<String, Int> = emptyMap(),
+    val selectedEpisodeId: String? = null,
+    val isViewingSeriesDetails: Boolean = false,
+    val isLoadingSeriesDetails: Boolean = false,
+    val seriesDetailsErrorMessage: String? = null,
+    val episodeNoticeMessage: String? = null,
     // --- Estado de Tela Cheia Real (Etapa 7.2C) ---
     val isFullscreen: Boolean = false,
     // -----------------------------------------------------------------
@@ -125,6 +135,12 @@ class ActivationViewModel(
     // Cache em memória de Detalhes de VOD por streamId
     private val vodDetailsCache = ConcurrentHashMap<String, VodDetails>()
 
+    // Cache em memória de Detalhes de Séries isolado por listaId:seriesId
+    private val seriesDetailsCache = ConcurrentHashMap<String, SeriesDetails>()
+
+    // Proteção contra requisições simultâneas em andamento para a mesma lista:série
+    private val loadingSeriesDetailsKeys = ConcurrentHashMap.newKeySet<String>()
+
     // Contadores atômicos de requisições
     private val liveCategoriesRequestId = AtomicLong(0L)
     private val allLiveStreamsRequestId = AtomicLong(0L)
@@ -137,6 +153,7 @@ class ActivationViewModel(
     private val seriesCategoriesRequestId = AtomicLong(0L)
     private val allSeriesStreamsRequestId = AtomicLong(0L)
     private val seriesStreamsRequestIdMap = ConcurrentHashMap<String, AtomicLong>()
+    private val seriesDetailsRequestIdMap = ConcurrentHashMap<String, AtomicLong>()
 
     private fun nextStreamsRequestId(categoryId: String): Long {
         val counter = liveStreamsRequestIdMap.getOrPut(categoryId) { AtomicLong(0L) }
@@ -153,6 +170,11 @@ class ActivationViewModel(
         return counter.incrementAndGet()
     }
 
+    private fun nextSeriesDetailsRequestId(seriesId: String): Long {
+        val counter = seriesDetailsRequestIdMap.getOrPut(seriesId) { AtomicLong(0L) }
+        return counter.incrementAndGet()
+    }
+
     private fun invalidateAllStreamsRequests() {
         liveStreamsRequestIdMap.values.forEach { it.incrementAndGet() }
         allLiveStreamsRequestId.incrementAndGet()
@@ -160,6 +182,7 @@ class ActivationViewModel(
         allVodStreamsRequestId.incrementAndGet()
         seriesStreamsRequestIdMap.values.forEach { it.incrementAndGet() }
         allSeriesStreamsRequestId.incrementAndGet()
+        seriesDetailsRequestIdMap.values.forEach { it.incrementAndGet() }
     }
 
     fun initialize() {
@@ -224,6 +247,7 @@ class ActivationViewModel(
             isLoadingAllLiveStreams = if (leavingLiveTv) false else _uiState.value.isLoadingAllLiveStreams,
             isViewingVodDetails = if (section != AppNavSection.VOD) false else _uiState.value.isViewingVodDetails,
             isPlayingVodMovie = if (section != AppNavSection.VOD) false else _uiState.value.isPlayingVodMovie,
+            isViewingSeriesDetails = if (section != AppNavSection.SERIES) false else _uiState.value.isViewingSeriesDetails,
             isFullscreen = if (leavingLiveTv) false else _uiState.value.isFullscreen
         )
 
@@ -1011,7 +1035,9 @@ class ActivationViewModel(
             allSeriesStreams = if (forceRefresh) emptyList() else currentState.allSeriesStreams,
             hasLoadedAllSeriesStreams = if (forceRefresh) false else currentState.hasLoadedAllSeriesStreams,
             isLoadingAllSeriesStreams = if (forceRefresh) false else currentState.isLoadingAllSeriesStreams,
-            allSeriesStreamsErrorMessage = if (forceRefresh) null else currentState.allSeriesStreamsErrorMessage
+            allSeriesStreamsErrorMessage = if (forceRefresh) null else currentState.allSeriesStreamsErrorMessage,
+            seriesDetailsMap = if (forceRefresh) emptyMap() else currentState.seriesDetailsMap,
+            isViewingSeriesDetails = if (forceRefresh) false else currentState.isViewingSeriesDetails
         )
 
         scope.launch(ioDispatcher) {
@@ -1244,6 +1270,107 @@ class ActivationViewModel(
     }
 
     /**
+     * Consulta os detalhes completos de uma Série com temporadas e episódios (action=get_series_info).
+     * Protegido por contadores de requisição atômicos, descarte de requisições duplicadas/obsoletas e isolamento de cache por lista.
+     */
+    fun loadSeriesDetails(seriesId: String) {
+        val currentState = _uiState.value
+        val listId = currentState.selectedListId ?: return
+
+        if (seriesId.isBlank()) return
+        if (!currentState.isOnlineConfirmed || currentState.credentials?.status != ActivationStatus.ACTIVE) {
+            _uiState.value = _uiState.value.copy(
+                isLoadingSeriesDetails = false,
+                seriesDetailsErrorMessage = "Dispositivo não está ativo ou não foi verificado online"
+            )
+            return
+        }
+
+        val cacheKey = "$listId:$seriesId"
+
+        // Cache em memória de detalhes de séries isolado por listaId:seriesId
+        val cached = seriesDetailsCache[cacheKey]
+        if (cached != null) {
+            val initialSeasonNum = _uiState.value.selectedSeasonNumMap[seriesId]
+                ?: cached.seasons.firstOrNull()?.seasonNumber ?: 1
+
+            _uiState.value = _uiState.value.copy(
+                seriesDetailsMap = _uiState.value.seriesDetailsMap + (seriesId to cached),
+                selectedSeasonNumMap = _uiState.value.selectedSeasonNumMap + (seriesId to initialSeasonNum),
+                isLoadingSeriesDetails = false,
+                seriesDetailsErrorMessage = null
+            )
+            return
+        }
+
+        // Tenta reservar a chave de forma atômica na thread principal antes de disparar a corrotina
+        if (!loadingSeriesDetailsKeys.add(cacheKey)) {
+            return
+        }
+
+        val requestId = nextSeriesDetailsRequestId(seriesId)
+
+        _uiState.value = _uiState.value.copy(
+            isLoadingSeriesDetails = true,
+            seriesDetailsErrorMessage = null
+        )
+
+        scope.launch(ioDispatcher) {
+            try {
+                val result = repository.fetchSeriesDetailsForSeries(listId, seriesId)
+
+                val latestState = _uiState.value
+                val currentCounter = seriesDetailsRequestIdMap[seriesId]?.get() ?: 0L
+
+                if (requestId != currentCounter ||
+                    latestState.selectedSeriesId != seriesId ||
+                    latestState.selectedListId != listId ||
+                    latestState.currentNavSection != AppNavSection.SERIES ||
+                    !latestState.isViewingSeriesDetails ||
+                    !latestState.isOnlineConfirmed ||
+                    latestState.credentials?.status != ActivationStatus.ACTIVE ||
+                    latestState.listSummaries.none { it.id == listId }
+                ) {
+                    if (requestId == currentCounter && latestState.selectedSeriesId == seriesId) {
+                        _uiState.value = _uiState.value.copy(isLoadingSeriesDetails = false)
+                    }
+                    return@launch
+                }
+
+                when (result) {
+                    is SeriesDetailsResult.Success -> {
+                        seriesDetailsCache[cacheKey] = result.details
+
+                        val firstSeasonNum = result.details.seasons.firstOrNull()?.seasonNumber
+                            ?: result.details.episodesBySeason.keys.sorted().firstOrNull() ?: 1
+
+                        val updatedSeasonMap = if (latestState.selectedSeasonNumMap.containsKey(seriesId)) {
+                            latestState.selectedSeasonNumMap
+                        } else {
+                            latestState.selectedSeasonNumMap + (seriesId to firstSeasonNum)
+                        }
+
+                        _uiState.value = _uiState.value.copy(
+                            seriesDetailsMap = _uiState.value.seriesDetailsMap + (seriesId to result.details),
+                            selectedSeasonNumMap = updatedSeasonMap,
+                            isLoadingSeriesDetails = false,
+                            seriesDetailsErrorMessage = null
+                        )
+                    }
+                    is SeriesDetailsResult.Error -> {
+                        _uiState.value = _uiState.value.copy(
+                            isLoadingSeriesDetails = false,
+                            seriesDetailsErrorMessage = result.displayMessage
+                        )
+                    }
+                }
+            } finally {
+                loadingSeriesDetailsKeys.remove(cacheKey)
+            }
+        }
+    }
+
+    /**
      * Seleciona uma categoria de Séries e carrega suas séries sob demanda.
      */
     fun selectSeriesCategory(categoryId: String) {
@@ -1261,7 +1388,7 @@ class ActivationViewModel(
     }
 
     /**
-     * Seleciona uma série do catálogo para a próxima etapa (preparando o estado de seleção).
+     * Seleciona uma série do catálogo.
      */
     fun selectSeries(seriesId: String) {
         val currentCatId = _uiState.value.selectedSeriesCategoryId
@@ -1274,6 +1401,51 @@ class ActivationViewModel(
         if (seriesExists) {
             _uiState.value = _uiState.value.copy(selectedSeriesId = seriesId)
         }
+    }
+
+    /**
+     * Seleciona uma série e navega para a tela própria de detalhes (Etapa 10.2).
+     */
+    fun selectSeriesAndShowDetails(seriesId: String) {
+        selectSeries(seriesId)
+        _uiState.value = _uiState.value.copy(
+            isViewingSeriesDetails = true,
+            isLoadingSeriesDetails = false,
+            seriesDetailsErrorMessage = null,
+            episodeNoticeMessage = null
+        )
+        loadSeriesDetails(seriesId)
+    }
+
+    /**
+     * Retorna da tela de detalhes para o catálogo de séries mantendo a categoria e a busca intactos.
+     */
+    fun closeSeriesDetailsAndReturnToCatalog() {
+        _uiState.value = _uiState.value.copy(
+            isViewingSeriesDetails = false,
+            isLoadingSeriesDetails = false,
+            seriesDetailsErrorMessage = null,
+            episodeNoticeMessage = null
+        )
+    }
+
+    /**
+     * Seleciona a temporada ativa de uma série na tela de detalhes.
+     */
+    fun selectSeason(seriesId: String, seasonNum: Int) {
+        _uiState.value = _uiState.value.copy(
+            selectedSeasonNumMap = _uiState.value.selectedSeasonNumMap + (seriesId to seasonNum)
+        )
+    }
+
+    /**
+     * Seleciona um episódio na tela de detalhes (preparando o estado para a Etapa 10.3).
+     */
+    fun selectEpisode(episodeId: String, episodeTitle: String) {
+        _uiState.value = _uiState.value.copy(
+            selectedEpisodeId = episodeId,
+            episodeNoticeMessage = "● Episódio Selecionado: $episodeTitle (A reprodução de episódios será ativada na Etapa 10.3)"
+        )
     }
 
     /**
@@ -1361,7 +1533,7 @@ class ActivationViewModel(
             epgCache[streamId] = Pair(now, finalState)
 
             _uiState.value = _uiState.value.copy(
-                channelEpgStates = _uiState.value.channelEpgStates + (streamId to finalState)
+                channelEpgStates = _uiState.value.channelEpgStates + (finalState.streamId to finalState)
             )
         }
     }
@@ -1450,6 +1622,7 @@ class ActivationViewModel(
                 invalidateAllStreamsRequests()
                 epgCache.clear()
                 vodDetailsCache.clear()
+                seriesDetailsCache.clear()
                 epgFetchJob?.cancel()
             }
             _uiState.value = _uiState.value.copy(
@@ -1499,6 +1672,13 @@ class ActivationViewModel(
                 hasLoadedAllSeriesStreams = if (isNewList) false else _uiState.value.hasLoadedAllSeriesStreams,
                 isLoadingAllSeriesStreams = if (isNewList) false else _uiState.value.isLoadingAllSeriesStreams,
                 allSeriesStreamsErrorMessage = if (isNewList) null else _uiState.value.allSeriesStreamsErrorMessage,
+                seriesDetailsMap = if (isNewList) emptyMap() else _uiState.value.seriesDetailsMap,
+                selectedSeasonNumMap = if (isNewList) emptyMap() else _uiState.value.selectedSeasonNumMap,
+                selectedEpisodeId = if (isNewList) null else _uiState.value.selectedEpisodeId,
+                isViewingSeriesDetails = if (isNewList) false else _uiState.value.isViewingSeriesDetails,
+                isLoadingSeriesDetails = if (isNewList) false else _uiState.value.isLoadingSeriesDetails,
+                seriesDetailsErrorMessage = if (isNewList) null else _uiState.value.seriesDetailsErrorMessage,
+                episodeNoticeMessage = if (isNewList) null else _uiState.value.episodeNoticeMessage,
                 isFullscreen = false
             )
         }
@@ -1522,6 +1702,7 @@ class ActivationViewModel(
         invalidateAllStreamsRequests()
         epgCache.clear()
         vodDetailsCache.clear()
+        seriesDetailsCache.clear()
         epgFetchJob?.cancel()
         _uiState.value = _uiState.value.copy(
             isHomeActive = false,
@@ -1557,6 +1738,13 @@ class ActivationViewModel(
             hasLoadedAllSeriesStreams = false,
             isLoadingAllSeriesStreams = false,
             allSeriesStreamsErrorMessage = null,
+            seriesDetailsMap = emptyMap(),
+            selectedSeasonNumMap = emptyMap(),
+            selectedEpisodeId = null,
+            isViewingSeriesDetails = false,
+            isLoadingSeriesDetails = false,
+            seriesDetailsErrorMessage = null,
+            episodeNoticeMessage = null,
             isFullscreen = false
         )
     }
@@ -1621,6 +1809,7 @@ class ActivationViewModel(
                     invalidateAllStreamsRequests()
                     epgCache.clear()
                     vodDetailsCache.clear()
+                    seriesDetailsCache.clear()
                     epgFetchJob?.cancel()
                 }
 
@@ -1675,6 +1864,13 @@ class ActivationViewModel(
                     hasLoadedAllSeriesStreams = if (listChangedOrRemoved) false else _uiState.value.hasLoadedAllSeriesStreams,
                     isLoadingAllSeriesStreams = if (listChangedOrRemoved) false else _uiState.value.isLoadingAllSeriesStreams,
                     allSeriesStreamsErrorMessage = if (listChangedOrRemoved) null else _uiState.value.allSeriesStreamsErrorMessage,
+                    seriesDetailsMap = if (listChangedOrRemoved) emptyMap() else _uiState.value.seriesDetailsMap,
+                    selectedSeasonNumMap = if (listChangedOrRemoved) emptyMap() else _uiState.value.selectedSeasonNumMap,
+                    selectedEpisodeId = if (listChangedOrRemoved) null else _uiState.value.selectedEpisodeId,
+                    isViewingSeriesDetails = if (listChangedOrRemoved) false else _uiState.value.isViewingSeriesDetails,
+                    isLoadingSeriesDetails = if (listChangedOrRemoved) false else _uiState.value.isLoadingSeriesDetails,
+                    seriesDetailsErrorMessage = if (listChangedOrRemoved) null else _uiState.value.seriesDetailsErrorMessage,
+                    episodeNoticeMessage = if (listChangedOrRemoved) null else _uiState.value.episodeNoticeMessage,
                     networkErrorMessage = null,
                     listErrorMessage = checkResult.listErrorMessage,
                     isFullscreen = if (listChangedOrRemoved) false else _uiState.value.isFullscreen
@@ -1685,6 +1881,7 @@ class ActivationViewModel(
                 invalidateAllStreamsRequests()
                 epgCache.clear()
                 vodDetailsCache.clear()
+                seriesDetailsCache.clear()
                 epgFetchJob?.cancel()
                 _uiState.value = _uiState.value.copy(
                     credentials = reloadedCreds,
@@ -1732,6 +1929,13 @@ class ActivationViewModel(
                     hasLoadedAllSeriesStreams = false,
                     isLoadingAllSeriesStreams = false,
                     allSeriesStreamsErrorMessage = null,
+                    seriesDetailsMap = emptyMap(),
+                    selectedSeasonNumMap = emptyMap(),
+                    selectedEpisodeId = null,
+                    isViewingSeriesDetails = false,
+                    isLoadingSeriesDetails = false,
+                    seriesDetailsErrorMessage = null,
+                    episodeNoticeMessage = null,
                     networkErrorMessage = checkResult.displayMessage,
                     listErrorMessage = null,
                     isFullscreen = false

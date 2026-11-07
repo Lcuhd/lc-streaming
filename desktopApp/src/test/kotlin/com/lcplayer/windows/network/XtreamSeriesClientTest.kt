@@ -1,6 +1,7 @@
 package com.lcplayer.windows.network
 
 import com.lcplayer.windows.model.SeriesCategoriesResult
+import com.lcplayer.windows.model.SeriesDetailsResult
 import com.lcplayer.windows.model.SeriesStreamsResult
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -164,5 +165,65 @@ class XtreamSeriesClientTest {
 
         assertTrue(result is SeriesCategoriesResult.AuthError)
         assertEquals("Autenticação recusada pelo servidor do provedor", result.displayMessage)
+    }
+
+    @Test
+    fun testFetchSeriesDetailsSuccess() {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        val detailsJson = """
+        {
+          "info": {
+            "name": "Breaking Bad",
+            "cover": "http://img.com/bb.jpg",
+            "plot": "Um professor de química se transforma em um barão das drogas.",
+            "genre": "Drama, Crime",
+            "releaseDate": "2008",
+            "rating": "9.5"
+          },
+          "seasons": [
+            {"season_number": 1, "name": "Temporada 1", "episode_count": 2},
+            {"season_number": 2, "name": "Temporada 2", "episode_count": 1}
+          ],
+          "episodes": {
+            "1": [
+              {"id": "ep101", "episode_num": 1, "title": "Piloto", "container_extension": "mkv"},
+              {"id": "ep102", "episode_num": 2, "title": "Cat's in the Bag...", "container_extension": "mkv"}
+            ],
+            "2": [
+              {"id": "ep201", "episode_num": 1, "title": "Seven Thirty-Seven", "container_extension": "mkv"}
+            ]
+          }
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody(detailsJson)
+        )
+
+        val result = seriesClient.fetchSeriesDetails(serverUrl, "usr123", "pwd123", "801")
+
+        assertTrue(result is SeriesDetailsResult.Success)
+        val details = result.details
+        assertEquals("801", details.seriesId)
+        assertEquals("Breaking Bad", details.title)
+        assertEquals("http://img.com/bb.jpg", details.cover)
+        assertEquals("Drama, Crime", details.genre)
+        assertEquals(2, details.seasons.size)
+        assertEquals(1, details.seasons[0].seasonNumber)
+
+        val season1Eps = details.episodesBySeason[1]
+        assertNotNull(season1Eps)
+        assertEquals(2, season1Eps.size)
+        assertEquals("ep101", season1Eps[0].id)
+        assertEquals("Piloto", season1Eps[0].title)
+
+        val season2Eps = details.episodesBySeason[2]
+        assertNotNull(season2Eps)
+        assertEquals(1, season2Eps.size)
+        assertEquals("ep201", season2Eps[0].id)
     }
 }

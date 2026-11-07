@@ -7,6 +7,7 @@ import com.lcplayer.windows.model.ListStatus
 import com.lcplayer.windows.model.LiveCategoriesResult
 import com.lcplayer.windows.model.LiveStreamsResult
 import com.lcplayer.windows.model.SeriesCategoriesResult
+import com.lcplayer.windows.model.SeriesDetailsResult
 import com.lcplayer.windows.model.SeriesStreamsResult
 import com.lcplayer.windows.model.ShortEpgFetchResult
 import com.lcplayer.windows.model.VodCategoriesResult
@@ -16,6 +17,8 @@ import com.lcplayer.windows.network.WindowsLcAdminApiClient
 import com.lcplayer.windows.network.WindowsLcAdminListsResponse
 import com.lcplayer.windows.network.XtreamLiveClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -1281,5 +1284,219 @@ class WindowsDeviceRepositoryTest {
         assertEquals(1, seriesResult.seriesList.size)
         assertEquals("801", seriesResult.seriesList[0].seriesId)
         assertEquals("Breaking Bad", seriesResult.seriesList[0].name)
+    }
+
+    @Test
+    fun testFetchSeriesDetailsForSeriesSuccess() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Teste",
+              "dns": "$serverUrl",
+              "username": "usr101",
+              "password": "pwd101",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        val seriesDetailsJson = """
+        {
+          "info": {
+            "name": "Breaking Bad",
+            "plot": "Professores e química."
+          },
+          "seasons": [
+            {"season_number": 1, "name": "Temporada 1"}
+          ],
+          "episodes": {
+            "1": [
+              {"id": "ep101", "episode_num": 1, "title": "Piloto"}
+            ]
+          }
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(seriesDetailsJson)
+        )
+
+        val detailsResult = repository.fetchSeriesDetailsForSeries("101", "801")
+
+        assertTrue(detailsResult is SeriesDetailsResult.Success)
+        assertEquals("801", detailsResult.details.seriesId)
+        assertEquals("Breaking Bad", detailsResult.details.title)
+        assertEquals(1, detailsResult.details.seasons.size)
+        assertEquals(1, detailsResult.details.episodesBySeason[1]?.size)
+    }
+
+    @Test
+    fun testFetchSeriesDetailsForSeriesRevokedAuthorizationFails() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Teste",
+              "dns": "$serverUrl",
+              "username": "usr101",
+              "password": "pwd101",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        // Simula revogação da lista no LC Admin na consulta posterior
+        val revokedListsJson = """
+        {
+          "status": "active",
+          "lists": []
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(revokedListsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        val detailsResult = repository.fetchSeriesDetailsForSeries("101", "801")
+
+        assertTrue(detailsResult is SeriesDetailsResult.Error)
+        assertEquals("Lista selecionada não encontrada ou não autorizada", detailsResult.displayMessage)
+    }
+
+    @Test
+    fun testFetchSeriesDetailsForSeriesCredentialsChangeMidFlightFails() = runBlocking {
+        val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+
+        val listsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Teste",
+              "dns": "$serverUrl",
+              "username": "usr101",
+              "password": "pwd101",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(listsJson)
+        )
+
+        repository.checkDeviceStatusAndListsOnline()
+
+        // Resposta do get_series_info com delay de 250ms para bloquear no voo
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"info": {"name": "Breaking Bad"}}""")
+                .setBodyDelay(250, TimeUnit.MILLISECONDS)
+        )
+
+        var detailsResult: SeriesDetailsResult? = null
+        val job = launch(Dispatchers.IO) {
+            detailsResult = repository.fetchSeriesDetailsForSeries("101", "801")
+        }
+
+        // Aguarda 50ms para a requisição HTTP conectar e ficar bloqueada no voo
+        delay(50)
+
+        // Simula atualização das credenciais da lista durante o voo
+        val changedListsJson = """
+        {
+          "status": "active",
+          "lists": [
+            {
+              "id": "101",
+              "title": "Lista Teste",
+              "dns": "$serverUrl",
+              "username": "novo_usr",
+              "password": "nova_pwd",
+              "status": "active"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status": "active"}""")
+        )
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(changedListsJson)
+        )
+        repository.checkDeviceStatusAndListsOnline()
+
+        job.join()
+
+        // Valida que o resultado da PRÓPRIA requisição que estava no voo falha e rejeita os dados
+        assertNotNull(detailsResult)
+        assertTrue(detailsResult is SeriesDetailsResult.Error)
+        assertEquals("Autorização da lista foi revogada durante a consulta", (detailsResult as SeriesDetailsResult.Error).displayMessage)
     }
 }
