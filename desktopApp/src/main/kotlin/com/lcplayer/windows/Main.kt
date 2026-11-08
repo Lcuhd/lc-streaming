@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
@@ -314,6 +315,18 @@ private fun MainAppContent(
                     HomeScreen(
                         uiState = uiState,
                         onOpenNavSection = onOpenNavSection,
+                        onSelectMovieAndShowDetails = { vodId ->
+                            viewModel.openNavSection(AppNavSection.VOD)
+                            viewModel.selectVodMovieAndShowDetails(vodId)
+                        },
+                        onSelectSeriesAndShowDetails = { seriesId ->
+                            viewModel.openNavSection(AppNavSection.SERIES)
+                            viewModel.selectSeriesAndShowDetails(seriesId)
+                        },
+                        onLoadHomeData = {
+                            viewModel.loadAllVodStreamsForSelectedList(forceRefresh = false)
+                            viewModel.loadAllSeriesForSelectedList(forceRefresh = false)
+                        },
                         onReturnToLists = onReturnToListsFromHome,
                         onRefreshLists = onCheckStatusOnline
                     )

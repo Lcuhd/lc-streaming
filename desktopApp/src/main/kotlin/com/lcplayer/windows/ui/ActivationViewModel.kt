@@ -239,7 +239,8 @@ class ActivationViewModel(
 
         if (leavingLiveTv) {
             liveCategoriesRequestId.incrementAndGet()
-            invalidateAllStreamsRequests()
+            allLiveStreamsRequestId.incrementAndGet()
+            liveStreamsRequestIdMap.values.forEach { it.incrementAndGet() }
             epgFetchJob?.cancel()
         }
 
@@ -256,7 +257,14 @@ class ActivationViewModel(
             isFullscreen = if (leavingLiveTv) false else _uiState.value.isFullscreen
         )
 
-        if (section == AppNavSection.LIVE_TV) {
+        if (section == AppNavSection.HOME) {
+            if (!_uiState.value.hasLoadedAllVodStreams && !_uiState.value.isLoadingAllVodStreams) {
+                loadAllVodStreamsForSelectedList(forceRefresh = false)
+            }
+            if (!_uiState.value.hasLoadedAllSeriesStreams && !_uiState.value.isLoadingAllSeriesStreams) {
+                loadAllSeriesForSelectedList(forceRefresh = false)
+            }
+        } else if (section == AppNavSection.LIVE_TV) {
             if (_uiState.value.liveCategories.isEmpty() && !_uiState.value.isLoadingLiveCategories) {
                 loadLiveCategoriesForSelectedList(forceRefresh = false)
             }
@@ -837,10 +845,11 @@ class ActivationViewModel(
 
             val latestState = _uiState.value
             val isRequestCurrent = requestId == allVodStreamsRequestId.get()
+            val isNavValid = latestState.currentNavSection == AppNavSection.VOD || latestState.currentNavSection == AppNavSection.HOME
 
             if (!isRequestCurrent ||
                 latestState.selectedListId != targetListId ||
-                latestState.currentNavSection != AppNavSection.VOD ||
+                !isNavValid ||
                 !latestState.isOnlineConfirmed ||
                 latestState.credentials?.status != ActivationStatus.ACTIVE ||
                 latestState.listSummaries.none { it.id == targetListId }
@@ -1258,10 +1267,11 @@ class ActivationViewModel(
 
             val latestState = _uiState.value
             val isRequestCurrent = requestId == allSeriesStreamsRequestId.get()
+            val isNavValid = latestState.currentNavSection == AppNavSection.SERIES || latestState.currentNavSection == AppNavSection.HOME
 
             if (!isRequestCurrent ||
                 latestState.selectedListId != targetListId ||
-                latestState.currentNavSection != AppNavSection.SERIES ||
+                !isNavValid ||
                 !latestState.isOnlineConfirmed ||
                 latestState.credentials?.status != ActivationStatus.ACTIVE ||
                 latestState.listSummaries.none { it.id == targetListId }

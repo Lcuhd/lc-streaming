@@ -2580,4 +2580,103 @@ class ActivationViewModelTest {
             assertEquals("$serverUrl/series/usr_s/pwd_s/ep101.mkv", playbackUrl)
         }
     }
+
+    @Test
+    fun testHomeScreenLoadsRecentlyAddedDirectlyWithoutVisitingVodOrSeries() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            // 1. /device-status
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            // 2. /device-lists
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+            // 3. get_vod_streams para a Home
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"stream_id": "501", "name": "Filme Recente 1", "category_id": "1", "added": "1700000000"}]""")
+            )
+            // 4. get_series para a Home
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"series_id": "801", "name": "Série Recente 1", "category_id": "10", "last_modified": "1700005000"}]""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+
+            // Inicialização abre a Home
+            viewModel.initialize()
+
+            // Executa o carregamento de dados da Home (simulando a chamada efetuada pela HomeScreen no Compose)
+            viewModel.loadAllVodStreamsForSelectedList(forceRefresh = false)
+            viewModel.loadAllSeriesForSelectedList(forceRefresh = false)
+
+            val state = viewModel.uiState.value
+            assertEquals(AppNavSection.HOME, state.currentNavSection)
+            assertTrue(state.hasLoadedAllVodStreams, "Deve carregar Filmes diretamente na Home")
+            assertTrue(state.hasLoadedAllSeriesStreams, "Deve carregar Séries diretamente na Home")
+            assertEquals(1, state.allVodStreams.size)
+            assertEquals(1, state.allSeriesStreams.size)
+            assertEquals("Filme Recente 1", state.allVodStreams[0].name)
+            assertEquals("Série Recente 1", state.allSeriesStreams[0].name)
+        }
+    }
+
+    @Test
+    fun testSwitchingListClearsPreviousHomeRecentlyAddedAndPreventsStaleData() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr1", "password": "pwd1", "status": "active"}, {"id": "102", "title": "Lista 2", "dns": "$serverUrl", "username": "usr2", "password": "pwd2", "status": "active"}]}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"stream_id": "501", "name": "Filme Lista 1", "category_id": "1", "added": "1700000000"}]""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"series_id": "801", "name": "Série Lista 1", "category_id": "10", "last_modified": "1700005000"}]""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            viewModel.loadAllVodStreamsForSelectedList(forceRefresh = false)
+            viewModel.loadAllSeriesForSelectedList(forceRefresh = false)
+
+            assertEquals(1, viewModel.uiState.value.allVodStreams.size)
+            assertEquals(1, viewModel.uiState.value.allSeriesStreams.size)
+
+            // Troca para a Lista 102
+            viewModel.selectListAndOpenHome("102")
+
+            val newState = viewModel.uiState.value
+            assertEquals("102", newState.selectedListId)
+            assertTrue(newState.allVodStreams.isEmpty(), "Deve limpar os filmes da lista anterior ao trocar de lista")
+            assertTrue(newState.allSeriesStreams.isEmpty(), "Deve limpar as séries da lista anterior ao trocar de lista")
+            assertFalse(newState.hasLoadedAllVodStreams)
+            assertFalse(newState.hasLoadedAllSeriesStreams)
+        }
+    }
 }

@@ -2,12 +2,16 @@ package com.lcplayer.windows.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -17,15 +21,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,31 +51,48 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lcplayer.windows.model.SeriesItem
+import com.lcplayer.windows.model.VodMovie
 import com.lcplayer.windows.ui.theme.TvBackground
 import com.lcplayer.windows.ui.theme.TvCardBackground
+import com.lcplayer.windows.ui.theme.TvFocusBorder
 import com.lcplayer.windows.ui.theme.TvPrimaryBlue
 import com.lcplayer.windows.ui.theme.TvSecondaryBlue
+import com.lcplayer.windows.ui.theme.TvSurface
 import com.lcplayer.windows.ui.theme.TvSurfaceVariant
+import com.lcplayer.windows.ui.theme.TvTextMuted
 import com.lcplayer.windows.ui.theme.TvTextPrimary
 import com.lcplayer.windows.ui.theme.TvTextSecondary
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 enum class TvSideNavItem {
     HOME,
@@ -73,10 +103,104 @@ enum class TvSideNavItem {
     SETTINGS
 }
 
+enum class RecentlyAddedType {
+    MOVIE,
+    SERIES
+}
+
+data class RecentlyAddedItem(
+    val id: String,
+    val title: String,
+    val cover: String?,
+    val rating: String?,
+    val type: RecentlyAddedType,
+    val categoryId: String,
+    val containerExtension: String? = "mp4",
+    val addedTimestamp: Long
+)
+
+// Cache de capas para itens recém adicionados na Home
+private val homeCoverCache = ConcurrentHashMap<String, ImageBitmap>()
+
+@Composable
+private fun rememberAsyncHomeCover(url: String?): ImageBitmap? {
+    if (url.isNullOrBlank()) return null
+
+    var bitmap by remember(url) { mutableStateOf(homeCoverCache[url]) }
+
+    if (bitmap == null) {
+        LaunchedEffect(url) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val client = OkHttpClient.Builder()
+                        .connectTimeout(8, TimeUnit.SECONDS)
+                        .readTimeout(10, TimeUnit.SECONDS)
+                        .followRedirects(true)
+                        .build()
+
+                    val request = Request.Builder()
+                        .url(url)
+                        .addHeader("User-Agent", "LCPlayer/1.0 (Windows Desktop)")
+                        .build()
+
+                    client.newCall(request).execute().use { response ->
+                        if (response.isSuccessful) {
+                            val bytes = response.body?.bytes()
+                            if (bytes != null && bytes.isNotEmpty()) {
+                                val skiaImg = org.jetbrains.skia.Image.makeFromEncoded(bytes)
+                                val composeBitmap = skiaImg.toComposeImageBitmap()
+                                homeCoverCache[url] = composeBitmap
+                                bitmap = composeBitmap
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Fallback gracioso para placeholder
+                }
+            }
+        }
+    }
+
+    return bitmap
+}
+
+/**
+ * Converte a string de data/timestamp adicionado retornada pela API Xtream para milissegundos.
+ */
+private fun parseAddedTimestamp(rawDate: String?): Long {
+    if (rawDate.isNullOrBlank()) return 0L
+    val clean = rawDate.trim()
+
+    val numericLong = clean.toLongOrNull()
+    if (numericLong != null) {
+        return if (numericLong < 20000000000L) {
+            numericLong * 1000L
+        } else {
+            numericLong
+        }
+    }
+
+    return try {
+        val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        sdf.parse(clean)?.time ?: 0L
+    } catch (_: Exception) {
+        try {
+            val sdfShort = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            sdfShort.parse(clean)?.time ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
+    }
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun HomeScreen(
     uiState: ActivationUiState,
     onOpenNavSection: (AppNavSection) -> Unit,
+    onSelectMovieAndShowDetails: (String) -> Unit,
+    onSelectSeriesAndShowDetails: (String) -> Unit,
+    onLoadHomeData: () -> Unit,
     onReturnToLists: () -> Unit,
     onRefreshLists: () -> Unit,
     modifier: Modifier = Modifier
@@ -86,6 +210,14 @@ fun HomeScreen(
     var infoNoticeMessage by remember { mutableStateOf<String?>(null) }
 
     val activeListSummary = uiState.listSummaries.firstOrNull { it.id == uiState.selectedListId }
+    val mainScrollState = rememberScrollState()
+
+    // Solicita o carregamento sob demanda dos catálogos gerais de Filmes e Séries em segundo plano
+    LaunchedEffect(uiState.selectedListId, uiState.isOnlineConfirmed) {
+        if (uiState.selectedListId != null && uiState.isOnlineConfirmed) {
+            onLoadHomeData()
+        }
+    }
 
     LaunchedEffect(infoNoticeMessage) {
         if (infoNoticeMessage != null) {
@@ -93,6 +225,59 @@ fun HomeScreen(
             infoNoticeMessage = null
         }
     }
+
+    // Processa e ordena os itens de Filmes VOD e Séries por data de adição real
+    val recentlyAddedList = remember(
+        uiState.allVodStreams,
+        uiState.vodStreamsMap,
+        uiState.allSeriesStreams,
+        uiState.seriesStreamsMap
+    ) {
+        val moviesSource = if (uiState.allVodStreams.isNotEmpty()) {
+            uiState.allVodStreams
+        } else {
+            uiState.vodStreamsMap.values.flatten().distinctBy { it.streamId }
+        }
+
+        val seriesSource = if (uiState.allSeriesStreams.isNotEmpty()) {
+            uiState.allSeriesStreams
+        } else {
+            uiState.seriesStreamsMap.values.flatten().distinctBy { it.seriesId }
+        }
+
+        val movieItems = moviesSource.map { movie ->
+            RecentlyAddedItem(
+                id = movie.streamId,
+                title = movie.name,
+                cover = movie.streamIcon,
+                rating = movie.rating,
+                type = RecentlyAddedType.MOVIE,
+                categoryId = movie.categoryId,
+                containerExtension = movie.containerExtension ?: "mp4",
+                addedTimestamp = parseAddedTimestamp(movie.added)
+            )
+        }
+
+        val seriesItems = seriesSource.map { series ->
+            RecentlyAddedItem(
+                id = series.seriesId,
+                title = series.name,
+                cover = series.cover,
+                rating = series.rating,
+                type = RecentlyAddedType.SERIES,
+                categoryId = series.categoryId,
+                containerExtension = "mkv",
+                addedTimestamp = parseAddedTimestamp(series.lastModified)
+            )
+        }
+
+        (movieItems + seriesItems)
+            .sortedByDescending { it.addedTimestamp }
+            .take(20)
+    }
+
+    val isHomeLoading = (uiState.isLoadingAllVodStreams && uiState.allVodStreams.isEmpty()) ||
+            (uiState.isLoadingAllSeriesStreams && uiState.allSeriesStreams.isEmpty())
 
     Box(
         modifier = modifier
@@ -155,8 +340,9 @@ fun HomeScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .padding(start = 24.dp, top = 20.dp, end = 28.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .padding(start = 24.dp, top = 20.dp, end = 28.dp, bottom = 28.dp)
+                    .verticalScroll(mainScrollState),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 CompactCategoriesHeaderBar(
                     listTitle = activeListSummary?.title ?: "LC Player",
@@ -197,7 +383,169 @@ fun HomeScreen(
                     }
                 }
 
-                // Área Central Limpa: Preparada exclusivamente para receber as seções Recentes e Continuar Assistindo quando houver dados reais carregados
+                // SEÇÃO 1: RECÉM ADICIONADOS (FILMES E SÉRIES MESCLADOS POR DATA REAL)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Movie,
+                                contentDescription = "Recém Adicionados",
+                                tint = TvSecondaryBlue,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Recém adicionados",
+                                color = TvTextPrimary,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        if (isHomeLoading) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(
+                                    color = TvSecondaryBlue,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Carregando catálogo...",
+                                    color = TvTextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        } else if (recentlyAddedList.isNotEmpty()) {
+                            Text(
+                                text = "Últimos ${recentlyAddedList.size} conteúdos",
+                                color = TvTextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    if (recentlyAddedList.isNotEmpty()) {
+                        val lazyListState = rememberLazyListState()
+                        val coroutineScope = rememberCoroutineScope()
+
+                        val canScrollLeft = lazyListState.canScrollBackward
+                        val canScrollRight = lazyListState.canScrollForward
+
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            LazyRow(
+                                state = lazyListState,
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onPointerEvent(PointerEventType.Scroll) { event ->
+                                        val changes = event.changes.firstOrNull()
+                                        if (changes != null) {
+                                            val scrollDelta = changes.scrollDelta
+                                            val deltaY = scrollDelta.y
+                                            val deltaX = scrollDelta.x
+                                            val amount = if (deltaX != 0f) deltaX else deltaY
+                                            if (amount != 0f) {
+                                                coroutineScope.launch {
+                                                    lazyListState.scrollBy(amount * 120f)
+                                                }
+                                            }
+                                        }
+                                    }
+                            ) {
+                                items(recentlyAddedList, key = { "${it.type}_${it.id}" }) { item ->
+                                    RecentlyAddedCard(
+                                        item = item,
+                                        onClick = {
+                                            if (item.type == RecentlyAddedType.MOVIE) {
+                                                onSelectMovieAndShowDetails(item.id)
+                                            } else {
+                                                onSelectSeriesAndShowDetails(item.id)
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+
+                            // Seta Esquerda Discreta para Navegação com Mouse
+                            if (canScrollLeft) {
+                                IconButton(
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            val targetIndex = (lazyListState.firstVisibleItemIndex - 3).coerceAtLeast(0)
+                                            lazyListState.animateScrollToItem(targetIndex)
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .size(36.dp)
+                                        .background(Color.Black.copy(alpha = 0.75f), CircleShape)
+                                        .border(1.dp, TvSecondaryBlue, CircleShape)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Rolar para Esquerda",
+                                        tint = TvSecondaryBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            // Seta Direita Discreta para Navegação com Mouse
+                            if (canScrollRight) {
+                                IconButton(
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            val targetIndex = (lazyListState.firstVisibleItemIndex + 3).coerceAtMost(recentlyAddedList.size - 1)
+                                            lazyListState.animateScrollToItem(targetIndex)
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .size(36.dp)
+                                        .background(Color.Black.copy(alpha = 0.75f), CircleShape)
+                                        .border(1.dp, TvSecondaryBlue, CircleShape)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = "Rolar para Direita",
+                                        tint = TvSecondaryBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else if (!isHomeLoading) {
+                        Surface(
+                            color = TvCardBackground,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, TvSurfaceVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Nenhum conteúdo recente encontrado nesta lista",
+                                    color = TvTextMuted,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -207,6 +555,117 @@ fun HomeScreen(
                 credentials = uiState.credentials,
                 isOnlineConfirmed = uiState.isOnlineConfirmed,
                 onDismiss = { showCredentialsModal = false }
+            )
+        }
+    }
+}
+
+/**
+ * CARTÃO INDIVIDUAL PARA FAIXA DE RECÉM ADICIONADOS
+ */
+@Composable
+private fun RecentlyAddedCard(
+    item: RecentlyAddedItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val coverBitmap = rememberAsyncHomeCover(item.cover)
+
+    val badgeBg = if (item.type == RecentlyAddedType.MOVIE) TvSecondaryBlue else Color(0xFF8A2BE2)
+    val badgeText = if (item.type == RecentlyAddedType.MOVIE) "FILME" else "SÉRIE"
+
+    Surface(
+        modifier = modifier
+            .width(140.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .border(1.dp, TvSurfaceVariant, RoundedCornerShape(10.dp))
+            .clickable { onClick() },
+        color = TvCardBackground,
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            // Container do Poster / Capa (Proporção 2:3)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(180.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF141A28)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (coverBitmap != null) {
+                    Image(
+                        bitmap = coverBitmap,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (item.type == RecentlyAddedType.MOVIE) Icons.Default.Movie else Icons.Default.Tv,
+                        contentDescription = item.title,
+                        tint = TvSecondaryBlue,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+
+                // Selo Discreto do Tipo (FILME ou SÉRIE)
+                Surface(
+                    color = badgeBg,
+                    shape = RoundedCornerShape(bottomEnd = 6.dp, topStart = 6.dp),
+                    modifier = Modifier.align(Alignment.TopStart)
+                ) {
+                    Text(
+                        text = badgeText,
+                        color = Color.White,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+
+                // Selo de Avaliação
+                if (!item.rating.isNullOrBlank()) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.8f),
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = "Nota",
+                                tint = Color(0xFFFFD700),
+                                modifier = Modifier.size(10.dp)
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Text(
+                                text = item.rating,
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Título do Conteúdo
+            Text(
+                text = item.title,
+                color = TvTextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
