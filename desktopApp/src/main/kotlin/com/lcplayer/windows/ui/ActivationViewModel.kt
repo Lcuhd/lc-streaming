@@ -5,6 +5,7 @@ import com.lcplayer.windows.identity.IdentityStorageException
 import com.lcplayer.windows.model.ActivationStatus
 import com.lcplayer.windows.model.DeviceCredentials
 import com.lcplayer.windows.model.DeviceListSummary
+import com.lcplayer.windows.model.EpisodeItem
 import com.lcplayer.windows.model.LiveCategoriesResult
 import com.lcplayer.windows.model.LiveStreamChannelSummary
 import com.lcplayer.windows.model.LiveStreamsResult
@@ -86,7 +87,7 @@ data class ActivationUiState(
     val isLoadingVodDetails: Boolean = false,
     val vodDetailsErrorMessage: String? = null,
     val isPlayingVodMovie: Boolean = false,
-    // --- Campos de Séries por Categoria (Etapa 10.1 / 10.2) ---
+    // --- Campos de Séries por Categoria (Etapa 10.1 / 10.2 / 10.3B) ---
     val seriesCategories: List<XtreamCategorySummary> = emptyList(),
     val selectedSeriesCategoryId: String? = null,
     val isLoadingSeriesCategories: Boolean = false,
@@ -100,7 +101,7 @@ data class ActivationUiState(
     val hasLoadedAllSeriesStreams: Boolean = false,
     val isLoadingAllSeriesStreams: Boolean = false,
     val allSeriesStreamsErrorMessage: String? = null,
-    // --- Detalhes, Temporadas e Episódios de Séries (Etapa 10.2) ---
+    // --- Detalhes, Temporadas e Episódios de Séries (Etapa 10.2 / 10.3B) ---
     val seriesDetailsMap: Map<String, SeriesDetails> = emptyMap(),
     val selectedSeasonNumMap: Map<String, Int> = emptyMap(),
     val selectedEpisodeId: String? = null,
@@ -108,6 +109,8 @@ data class ActivationUiState(
     val isLoadingSeriesDetails: Boolean = false,
     val seriesDetailsErrorMessage: String? = null,
     val episodeNoticeMessage: String? = null,
+    val isPlayingSeriesEpisode: Boolean = false,
+    val playingEpisode: EpisodeItem? = null,
     // --- Estado de Tela Cheia Real (Etapa 7.2C) ---
     val isFullscreen: Boolean = false,
     // -----------------------------------------------------------------
@@ -248,6 +251,8 @@ class ActivationViewModel(
             isViewingVodDetails = if (section != AppNavSection.VOD) false else _uiState.value.isViewingVodDetails,
             isPlayingVodMovie = if (section != AppNavSection.VOD) false else _uiState.value.isPlayingVodMovie,
             isViewingSeriesDetails = if (section != AppNavSection.SERIES) false else _uiState.value.isViewingSeriesDetails,
+            isPlayingSeriesEpisode = if (section != AppNavSection.SERIES) false else _uiState.value.isPlayingSeriesEpisode,
+            playingEpisode = if (section != AppNavSection.SERIES) null else _uiState.value.playingEpisode,
             isFullscreen = if (leavingLiveTv) false else _uiState.value.isFullscreen
         )
 
@@ -292,6 +297,37 @@ class ActivationViewModel(
             isPlayingVodMovie = false,
             isFullscreen = false
         )
+    }
+
+    /**
+     * Inicia a reprodução real do episódio de série selecionado no VLCJ (Etapa 10.3B).
+     */
+    fun startPlayingSeriesEpisode(episode: EpisodeItem) {
+        _uiState.value = _uiState.value.copy(
+            selectedEpisodeId = episode.id,
+            playingEpisode = episode,
+            isPlayingSeriesEpisode = true
+        )
+    }
+
+    /**
+     * Encerra a reprodução do episódio de série e retorna para os detalhes da série.
+     */
+    fun stopPlayingSeriesEpisode() {
+        _uiState.value = _uiState.value.copy(
+            isPlayingSeriesEpisode = false,
+            playingEpisode = null,
+            isFullscreen = false
+        )
+    }
+
+    /**
+     * Resolve a URL de reprodução direta para um episódio de Série no formato Xtream Codes:
+     * <DNS>/series/<USER>/<PASS>/<EPISODE_ID>.<EXTENSION>
+     */
+    suspend fun resolveSeriesStreamPlaybackUrl(episodeId: String, extension: String? = "mkv"): String? {
+        val listId = _uiState.value.selectedListId ?: return null
+        return repository.getSeriesStreamPlaybackUrl(listId, episodeId, extension)
     }
 
     /**
@@ -1037,7 +1073,8 @@ class ActivationViewModel(
             isLoadingAllSeriesStreams = if (forceRefresh) false else currentState.isLoadingAllSeriesStreams,
             allSeriesStreamsErrorMessage = if (forceRefresh) null else currentState.allSeriesStreamsErrorMessage,
             seriesDetailsMap = if (forceRefresh) emptyMap() else currentState.seriesDetailsMap,
-            isViewingSeriesDetails = if (forceRefresh) false else currentState.isViewingSeriesDetails
+            isViewingSeriesDetails = if (forceRefresh) false else currentState.isViewingSeriesDetails,
+            isPlayingSeriesEpisode = if (forceRefresh) false else currentState.isPlayingSeriesEpisode
         )
 
         scope.launch(ioDispatcher) {
@@ -1679,6 +1716,8 @@ class ActivationViewModel(
                 isLoadingSeriesDetails = if (isNewList) false else _uiState.value.isLoadingSeriesDetails,
                 seriesDetailsErrorMessage = if (isNewList) null else _uiState.value.seriesDetailsErrorMessage,
                 episodeNoticeMessage = if (isNewList) null else _uiState.value.episodeNoticeMessage,
+                isPlayingSeriesEpisode = if (isNewList) false else _uiState.value.isPlayingSeriesEpisode,
+                playingEpisode = if (isNewList) null else _uiState.value.playingEpisode,
                 isFullscreen = false
             )
         }
@@ -1745,6 +1784,8 @@ class ActivationViewModel(
             isLoadingSeriesDetails = false,
             seriesDetailsErrorMessage = null,
             episodeNoticeMessage = null,
+            isPlayingSeriesEpisode = false,
+            playingEpisode = null,
             isFullscreen = false
         )
     }
@@ -1871,6 +1912,8 @@ class ActivationViewModel(
                     isLoadingSeriesDetails = if (listChangedOrRemoved) false else _uiState.value.isLoadingSeriesDetails,
                     seriesDetailsErrorMessage = if (listChangedOrRemoved) null else _uiState.value.seriesDetailsErrorMessage,
                     episodeNoticeMessage = if (listChangedOrRemoved) null else _uiState.value.episodeNoticeMessage,
+                    isPlayingSeriesEpisode = if (listChangedOrRemoved) false else _uiState.value.isPlayingSeriesEpisode,
+                    playingEpisode = if (listChangedOrRemoved) null else _uiState.value.playingEpisode,
                     networkErrorMessage = null,
                     listErrorMessage = checkResult.listErrorMessage,
                     isFullscreen = if (listChangedOrRemoved) false else _uiState.value.isFullscreen
@@ -1936,6 +1979,8 @@ class ActivationViewModel(
                     isLoadingSeriesDetails = false,
                     seriesDetailsErrorMessage = null,
                     episodeNoticeMessage = null,
+                    isPlayingSeriesEpisode = false,
+                    playingEpisode = null,
                     networkErrorMessage = checkResult.displayMessage,
                     listErrorMessage = null,
                     isFullscreen = false

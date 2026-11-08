@@ -2,6 +2,7 @@ package com.lcplayer.windows.ui
 
 import com.lcplayer.windows.identity.WindowsIdentityStorage
 import com.lcplayer.windows.model.ActivationStatus
+import com.lcplayer.windows.model.EpisodeItem
 import com.lcplayer.windows.network.WindowsLcAdminApiClient
 import com.lcplayer.windows.repository.WindowsDeviceRepository
 import kotlinx.coroutines.CoroutineScope
@@ -2508,6 +2509,75 @@ class ActivationViewModelTest {
 
             // Confirma que o cache da Lista 101 foi limpo e zerado para a nova lista
             assertNull(viewModel.uiState.value.seriesDetailsMap["801"])
+        }
+    }
+
+    @Test
+    fun testStartAndStopPlayingSeriesEpisode() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            val episode = EpisodeItem(
+                id = "ep101",
+                episodeNum = 1,
+                seasonNum = 1,
+                title = "Piloto",
+                containerExtension = "mkv"
+            )
+
+            viewModel.startPlayingSeriesEpisode(episode)
+
+            val state = viewModel.uiState.value
+            assertTrue(state.isPlayingSeriesEpisode)
+            assertEquals("ep101", state.selectedEpisodeId)
+            assertEquals("ep101", state.playingEpisode?.id)
+
+            viewModel.stopPlayingSeriesEpisode()
+
+            val stoppedState = viewModel.uiState.value
+            assertFalse(stoppedState.isPlayingSeriesEpisode)
+            assertNull(stoppedState.playingEpisode)
+        }
+    }
+
+    @Test
+    fun testResolveSeriesStreamPlaybackUrl() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr_s", "password": "pwd_s", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            val playbackUrl = viewModel.resolveSeriesStreamPlaybackUrl("ep101", "mkv")
+            assertNotNull(playbackUrl)
+            assertEquals("$serverUrl/series/usr_s/pwd_s/ep101.mkv", playbackUrl)
         }
     }
 }

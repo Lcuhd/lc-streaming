@@ -94,14 +94,7 @@ fun main() = application {
         title = "LC Player",
         state = windowState,
         undecorated = true, // FIXO E PERMANENTE DESDE A INICIALIZAÇÃO (NUNCA ALTERADO EM TEMPO DE EXECUÇÃO)
-        onPreviewKeyEvent = { keyEvent ->
-            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Escape && uiState.isFullscreen) {
-                viewModel.setFullscreen(false)
-                true
-            } else {
-                false
-            }
-        }
+        onPreviewKeyEvent = { false }
     ) {
         // Define a cor de fundo do frame nativo AWT para preto escuro (#040810), integrando ao tema do LC Player
         window.background = java.awt.Color(0x04, 0x08, 0x10)
@@ -307,6 +300,10 @@ private fun MainAppContent(
                         onCloseDetailsAndReturnToCatalog = { viewModel.closeSeriesDetailsAndReturnToCatalog() },
                         onSelectSeason = { seriesId, seasonNum -> viewModel.selectSeason(seriesId, seasonNum) },
                         onSelectEpisode = { episodeId, epTitle -> viewModel.selectEpisode(episodeId, epTitle) },
+                        onStartPlayingEpisode = { episode -> viewModel.startPlayingSeriesEpisode(episode) },
+                        onStopPlayingEpisode = { viewModel.stopPlayingSeriesEpisode() },
+                        onResolveSeriesPlaybackUrl = { episodeId, ext -> viewModel.resolveSeriesStreamPlaybackUrl(episodeId, ext) },
+                        onToggleFullscreen = { viewModel.toggleFullscreen() },
                         onUpdateSearchQuery = { query -> viewModel.updateSeriesSearchQuery(query) },
                         onRefreshCategorySeries = { catId, catName -> viewModel.loadSeriesForCategory(catId, catName, forceRefresh = true) },
                         onLoadAllSeries = { forceRefresh -> viewModel.loadAllSeriesForSelectedList(forceRefresh) },

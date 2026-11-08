@@ -1,6 +1,8 @@
 package com.lcplayer.windows.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,6 +68,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +86,7 @@ import com.lcplayer.windows.ui.theme.TvSurfaceVariant
 import com.lcplayer.windows.ui.theme.TvTextPrimary
 import com.lcplayer.windows.ui.theme.TvTextSecondary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uk.co.caprica.vlcj.factory.discovery.NativeDiscovery
@@ -91,23 +96,21 @@ import uk.co.caprica.vlcj.player.base.TrackDescription
 import uk.co.caprica.vlcj.player.component.EmbeddedMediaPlayerComponent
 
 /**
- * Componente nativo de reprodução de Filmes VOD no LC Player Windows via VLCJ.
+ * Componente nativo de reprodução de Filmes VOD e Episódios de Séries no LC Player Windows via VLCJ.
  *
  * Arquitetura e Recursos:
  * 1. SEPARAÇÃO FÍSICA DA BARRA DE CONTROLES (FORA DO AWT CANVAS):
- *    - O SwingPanel do VLCJ ocupa a região superior (weight 1f) no modo janela e 100% no modo Fullscreen.
- *    - A barra de controles é exibida fora da superfície nativa AWT, em um container Compose flexível com altura mínima de 88.dp.
- * 2. NAVEGAÇÃO TEMPORAL (SEEK VOD) E CONTROLES:
- *    - Suporta barra de progresso / slider interativo e marcador de tempo decorrido/total (01:20:15 / 02:05:00).
- *    - Permite alternar Play/Pause, retroceder 10s, avançar 10s, Mute/Unmute, legendas CC e Fullscreen.
- * 3. DETECÇÃO E SELEÇÃO MANUAL DE LEGENDAS (VLCJ Subpictures API):
- *    - Detecta faixas de legendas disponíveis via `subpictures().trackDescriptions()`.
- *    - Exibe menu fora do Canvas nativo ao clicar no ícone CC permitindo escolher faixas reais ou "Desativadas" sem reiniciar a reprodução.
- * 4. ATALHOS DE TECLADO E MOUSE:
- *    - Espaço: Play/Pause.
- *    - Seta Esquerda / Direita: -10s / +10s.
- *    - ESC em fullscreen: sai da tela cheia sem interromper a mídia.
- *    - ESC em janela: volta aos detalhes do filme.
+ *    - O SwingPanel do VLCJ ocupa a região superior flexível (weight 1f) tanto no modo janela quanto no modo Fullscreen.
+ *    - A barra de controles é exibida fora da superfície nativa AWT, em um container Compose flexível com altura mínima de 92.dp.
+ * 2. AUTO-OCULTAMENTO DE CONTROLES (4S INATIVIDADE):
+ *    - Os controles aparecem ao iniciar e desaparecem após 4 segundos de inatividade do mouse.
+ *    - Reaparecem ao mover ou clicar o mouse.
+ *    - Permanecem visíveis quando o vídeo está pausado ou o menu de legendas está aberto.
+ * 3. CAPTURA SEGURO E CONFIÁVEL DE TECLADO E MOUSE (AWT TOOLKIT):
+ *    - Registra ouvintes AWT no videoSurfaceComponent do VLCJ e no Toolkit AWT para capturar eventos de mouse e teclas (ESC, Espaço, Setas)
+ *      mesmo quando o Canvas AWT nativo adquire o foco do sistema operacional no Fullscreen.
+ * 4. NAVEGAÇÃO TEMPORAL (SEEK VOD) E CONTROLES:
+ *    - Barra de progresso interativa, tempo decorrido/total, Play/Pause, +/-10s, Mute/Unmute, legendas CC e Fullscreen.
  */
 @Composable
 fun ComposeVlcVodPlayer(
@@ -130,6 +133,10 @@ fun ComposeVlcVodPlayer(
     var totalDurationMs by remember { mutableStateOf(0L) }
     var isUserSeeking by remember { mutableStateOf(false) }
 
+    // Auto-ocultamento dos controles
+    var isControlsVisible by remember { mutableStateOf(true) }
+    var lastInteractionTime by remember { mutableStateOf(System.currentTimeMillis()) }
+
     // Legendas manuais (VLCJ Subpictures API)
     var isSubtitleMenuOpen by remember { mutableStateOf(false) }
     var subtitleTracks by remember { mutableStateOf<List<TrackDescription>>(emptyList()) }
@@ -141,7 +148,7 @@ fun ComposeVlcVodPlayer(
     val movieTitle = details?.title ?: movie.name
     val extension = details?.containerExtension ?: movie.containerExtension ?: "mp4"
 
-    // Foco inicial do teclado para captura de atalhos (Espaço, Setas, ESC)
+    // Foco inicial do teclado para captura de atalhos no Compose
     LaunchedEffect(Unit) {
         try {
             focusRequester.requestFocus()
@@ -152,6 +159,25 @@ fun ComposeVlcVodPlayer(
         try {
             focusRequester.requestFocus()
         } catch (_: Throwable) {}
+    }
+
+    // Função thread-safe para atualização de estado do Compose a partir de eventos AWT
+    fun triggerUserInteraction() {
+        val now = System.currentTimeMillis()
+        coroutineScope.launch(Dispatchers.Main) {
+            lastInteractionTime = now
+            if (!isControlsVisible) {
+                isControlsVisible = true
+            }
+        }
+    }
+
+    // Timer de auto-ocultamento dos controles (4 segundos de inatividade enquanto reproduz)
+    LaunchedEffect(isControlsVisible, isPlaying, isUserSeeking, isSubtitleMenuOpen, lastInteractionTime) {
+        if (isControlsVisible && isPlaying && !isUserSeeking && !isSubtitleMenuOpen) {
+            delay(4000)
+            isControlsVisible = false
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -181,6 +207,223 @@ fun ComposeVlcVodPlayer(
         }
     }
 
+    // Captura restrita de eventos de mouse no videoSurfaceComponent do VLCJ e na janela ativa do LC Player
+    DisposableEffect(playerComponent) {
+        val comp = playerComponent
+        if (comp != null) {
+            val mouseAdapter = object : java.awt.event.MouseAdapter() {
+                override fun mouseMoved(e: java.awt.event.MouseEvent?) {
+                    triggerUserInteraction()
+                }
+
+                override fun mouseDragged(e: java.awt.event.MouseEvent?) {
+                    triggerUserInteraction()
+                }
+
+                override fun mouseClicked(e: java.awt.event.MouseEvent?) {
+                    triggerUserInteraction()
+                }
+
+                override fun mousePressed(e: java.awt.event.MouseEvent?) {
+                    triggerUserInteraction()
+                }
+            }
+
+            val videoCanvas = try {
+                (comp as Any).javaClass.getMethod("videoSurfaceComponent").invoke(comp) as? java.awt.Component ?: comp
+            } catch (_: Throwable) {
+                comp
+            }
+
+            val awtEventListener = java.awt.event.AWTEventListener { event ->
+                if (event is java.awt.event.MouseEvent) {
+                    when (event.id) {
+                        java.awt.event.MouseEvent.MOUSE_MOVED,
+                        java.awt.event.MouseEvent.MOUSE_DRAGGED,
+                        java.awt.event.MouseEvent.MOUSE_PRESSED,
+                        java.awt.event.MouseEvent.MOUSE_RELEASED,
+                        java.awt.event.MouseEvent.MOUSE_CLICKED -> {
+                            val src = event.source as? java.awt.Component
+                            if (src != null) {
+                                val playerWindow = try {
+                                    javax.swing.SwingUtilities.getWindowAncestor(comp)
+                                } catch (_: Throwable) {
+                                    null
+                                }
+
+                                val eventWindow = try {
+                                    javax.swing.SwingUtilities.getWindowAncestor(src)
+                                } catch (_: Throwable) {
+                                    null
+                                }
+
+                                val isDescendant = try {
+                                    src == comp || src == videoCanvas || javax.swing.SwingUtilities.isDescendingFrom(src, comp)
+                                } catch (_: Throwable) {
+                                    false
+                                }
+
+                                val isTargetWindow = if (playerWindow != null) {
+                                    (eventWindow == playerWindow) || isDescendant
+                                } else {
+                                    isDescendant
+                                }
+
+                                if (isTargetWindow) {
+                                    triggerUserInteraction()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            try {
+                videoCanvas.addMouseMotionListener(mouseAdapter)
+                videoCanvas.addMouseListener(mouseAdapter)
+            } catch (_: Throwable) {}
+
+            try {
+                java.awt.Toolkit.getDefaultToolkit().addAWTEventListener(
+                    awtEventListener,
+                    java.awt.AWTEvent.MOUSE_EVENT_MASK or java.awt.AWTEvent.MOUSE_MOTION_EVENT_MASK
+                )
+            } catch (_: Throwable) {}
+
+            onDispose {
+                try {
+                    videoCanvas.removeMouseMotionListener(mouseAdapter)
+                    videoCanvas.removeMouseListener(mouseAdapter)
+                } catch (_: Throwable) {}
+
+                try {
+                    java.awt.Toolkit.getDefaultToolkit().removeAWTEventListener(awtEventListener)
+                } catch (_: Throwable) {}
+            }
+        } else {
+            onDispose {}
+        }
+    }
+
+    var lastEscHandledTime by remember { mutableStateOf(0L) }
+
+    // Função unificada com proteção contra duplicidade para tratamento do ESC
+    fun handleEscKey(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lastEscHandledTime < 400L) {
+            return true
+        }
+        lastEscHandledTime = now
+
+        return if (isSubtitleMenuOpen) {
+            isSubtitleMenuOpen = false
+            true
+        } else if (isFullscreen) {
+            onToggleFullscreen()
+            true
+        } else {
+            onBackToDetails()
+            true
+        }
+    }
+
+    // Captura restrita de eventos de teclado (ESC, Espaço, Setas) no Toolkit AWT quando o Canvas nativo possui o foco OS no Fullscreen
+    DisposableEffect(playerComponent) {
+        val comp = playerComponent
+        if (comp != null) {
+            val videoCanvas = try {
+                (comp as Any).javaClass.getMethod("videoSurfaceComponent").invoke(comp) as? java.awt.Component ?: comp
+            } catch (_: Throwable) {
+                comp
+            }
+
+            val awtKeyListener = java.awt.event.AWTEventListener { event ->
+                if (event is java.awt.event.KeyEvent && event.id == java.awt.event.KeyEvent.KEY_PRESSED) {
+                    val src = event.source as? java.awt.Component
+                    if (src != null) {
+                        val playerWindow = try {
+                            javax.swing.SwingUtilities.getWindowAncestor(comp)
+                        } catch (_: Throwable) {
+                            null
+                        }
+
+                        val eventWindow = try {
+                            javax.swing.SwingUtilities.getWindowAncestor(src)
+                        } catch (_: Throwable) {
+                            null
+                        }
+
+                        val isDescendant = try {
+                            src == comp || src == videoCanvas || javax.swing.SwingUtilities.isDescendingFrom(src, comp)
+                        } catch (_: Throwable) {
+                            false
+                        }
+
+                        val isTargetWindow = if (playerWindow != null) {
+                            (eventWindow == playerWindow) || isDescendant
+                        } else {
+                            isDescendant
+                        }
+
+                        if (isTargetWindow) {
+                            triggerUserInteraction()
+
+                            coroutineScope.launch(Dispatchers.Main) {
+                                when (event.keyCode) {
+                                    java.awt.event.KeyEvent.VK_ESCAPE -> {
+                                        handleEscKey()
+                                    }
+                                    java.awt.event.KeyEvent.VK_SPACE -> {
+                                        try {
+                                            val mp = comp.mediaPlayer()
+                                            if (isPlaying) {
+                                                mp.controls().pause()
+                                                isPlaying = false
+                                            } else {
+                                                mp.controls().play()
+                                                isPlaying = true
+                                            }
+                                        } catch (_: Throwable) {}
+                                    }
+                                    java.awt.event.KeyEvent.VK_LEFT -> {
+                                        try {
+                                            val newTime = (currentTimeMs - 10000L).coerceAtLeast(0L)
+                                            currentTimeMs = newTime
+                                            comp.mediaPlayer().controls().setTime(newTime)
+                                        } catch (_: Throwable) {}
+                                    }
+                                    java.awt.event.KeyEvent.VK_RIGHT -> {
+                                        try {
+                                            val targetMax = if (totalDurationMs > 0) totalDurationMs else currentTimeMs + 10000L
+                                            val newTime = (currentTimeMs + 10000L).coerceAtMost(targetMax)
+                                            currentTimeMs = newTime
+                                            comp.mediaPlayer().controls().setTime(newTime)
+                                        } catch (_: Throwable) {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            try {
+                java.awt.Toolkit.getDefaultToolkit().addAWTEventListener(
+                    awtKeyListener,
+                    java.awt.AWTEvent.KEY_EVENT_MASK
+                )
+            } catch (_: Throwable) {}
+
+            onDispose {
+                try {
+                    java.awt.Toolkit.getDefaultToolkit().removeAWTEventListener(awtKeyListener)
+                } catch (_: Throwable) {}
+            }
+        } else {
+            onDispose {}
+        }
+    }
+
     // Registro determinístico do ouvinte de eventos do VLCJ e legendas
     DisposableEffect(playerComponent, movie.streamId) {
         val comp = playerComponent
@@ -195,6 +438,12 @@ fun ComposeVlcVodPlayer(
                             isLoading = false
                             errorMessage = null
                             isPlaying = true
+
+                            // Força a ativação e desmutagem do dispositivo de áudio do LibVLC após a abertura da mídia
+                            try {
+                                comp.mediaPlayer().audio().setMute(isMuted)
+                                comp.mediaPlayer().audio().setVolume(100)
+                            } catch (_: Throwable) {}
 
                             // Detecta as faixas de legendas disponíveis no VLCJ após o carregamento da mídia
                             try {
@@ -268,6 +517,10 @@ fun ComposeVlcVodPlayer(
 
                     if (!url.isNullOrBlank()) {
                         mediaPlayer.video().setAspectRatio(null)
+                        try {
+                            mediaPlayer.audio().setMute(isMuted)
+                            mediaPlayer.audio().setVolume(100)
+                        } catch (_: Throwable) {}
                         mediaPlayer.media().play(url)
                     } else {
                         withContext(Dispatchers.Main) {
@@ -302,6 +555,8 @@ fun ComposeVlcVodPlayer(
     val containerShape = if (isFullscreen) RoundedCornerShape(0.dp) else RoundedCornerShape(14.dp)
     val containerBorder = if (isFullscreen) BorderStroke(0.dp, Color.Transparent) else BorderStroke(1.dp, TvSurfaceVariant)
 
+    val shouldShowControls = isControlsVisible || !isPlaying || isUserSeeking || isSubtitleMenuOpen
+
     Surface(
         modifier = modifier
             .then(
@@ -317,18 +572,23 @@ fun ComposeVlcVodPlayer(
             .border(containerBorder, containerShape)
             .focusRequester(focusRequester)
             .focusable()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type == PointerEventType.Move || event.type == PointerEventType.Press || event.type == PointerEventType.Enter) {
+                            triggerUserInteraction()
+                        }
+                    }
+                }
+            }
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type == KeyEventType.KeyDown) {
+                    triggerUserInteraction()
+
                     when (keyEvent.key) {
                         Key.Escape -> {
-                            if (isSubtitleMenuOpen) {
-                                isSubtitleMenuOpen = false
-                            } else if (isFullscreen) {
-                                onToggleFullscreen()
-                            } else {
-                                onBackToDetails()
-                            }
-                            true
+                            handleEscKey()
                         }
                         Key.Spacebar -> {
                             playerComponent?.let { comp ->
@@ -415,11 +675,11 @@ fun ComposeVlcVodPlayer(
                 }
 
                 available == true && playerComponent != null -> {
-                    // 1. ÁREA DE VÍDEO DO FILME (Em modo janela ocupa weight(1f) garantindo espaço para a barra inferior; em Fullscreen ocupa 100%)
+                    // 1. ÁREA DE VÍDEO DO FILME (Ocupa weight(1f) tanto no modo janela quanto no Fullscreen, garantindo espaço para a barra inferior quando visível)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(if (isFullscreen) Modifier.fillMaxSize() else Modifier.weight(1f))
+                            .weight(1f)
                             .background(Color.Black),
                         contentAlignment = Alignment.Center
                     ) {
@@ -444,7 +704,7 @@ fun ComposeVlcVodPlayer(
                                     )
                                     Spacer(modifier = Modifier.height(12.dp))
                                     Text(
-                                        text = "Carregando o filme $movieTitle...",
+                                        text = "Carregando $movieTitle...",
                                         color = TvTextPrimary,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium
@@ -506,8 +766,12 @@ fun ComposeVlcVodPlayer(
                         }
                     }
 
-                    // 2. CONTROLES VOD PERMANENTES FORA DO AWT CANVAS (!isFullscreen)
-                    if (!isFullscreen) {
+                    // 2. CONTROLES VOD COM AUTO-OCULTAMENTO FORA DO AWT CANVAS (MODO JANELA E FULLSCREEN)
+                    AnimatedVisibility(
+                        visible = shouldShowControls,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -666,10 +930,12 @@ fun ComposeVlcVodPlayer(
                                             value = currentTimeMs.toFloat(),
                                             onValueChange = { newTime ->
                                                 isUserSeeking = true
+                                                triggerUserInteraction()
                                                 currentTimeMs = newTime.toLong()
                                             },
                                             onValueChangeFinished = {
                                                 isUserSeeking = false
+                                                triggerUserInteraction()
                                                 try {
                                                     playerComponent.mediaPlayer().controls().setTime(currentTimeMs)
                                                 } catch (_: Throwable) {}
@@ -719,6 +985,7 @@ fun ComposeVlcVodPlayer(
                                             // Botão -10s
                                             IconButton(
                                                 onClick = {
+                                                    triggerUserInteraction()
                                                     try {
                                                         val newTime = (currentTimeMs - 10000L).coerceAtLeast(0L)
                                                         currentTimeMs = newTime
@@ -738,6 +1005,7 @@ fun ComposeVlcVodPlayer(
                                             // Botão Play/Pause
                                             IconButton(
                                                 onClick = {
+                                                    triggerUserInteraction()
                                                     val mp = playerComponent.mediaPlayer()
                                                     if (isPlaying) {
                                                         mp.controls().pause()
@@ -760,6 +1028,7 @@ fun ComposeVlcVodPlayer(
                                             // Botão +10s
                                             IconButton(
                                                 onClick = {
+                                                    triggerUserInteraction()
                                                     try {
                                                         val targetMax = if (totalDurationMs > 0) totalDurationMs else currentTimeMs + 10000L
                                                         val newTime = (currentTimeMs + 10000L).coerceAtMost(targetMax)
@@ -793,6 +1062,7 @@ fun ComposeVlcVodPlayer(
                                             // Botão de Legendas (CC)
                                             IconButton(
                                                 onClick = {
+                                                    triggerUserInteraction()
                                                     try {
                                                         subtitleTracks = playerComponent.mediaPlayer().subpictures().trackDescriptions() ?: emptyList()
                                                     } catch (_: Throwable) {}
@@ -814,6 +1084,7 @@ fun ComposeVlcVodPlayer(
 
                                             IconButton(
                                                 onClick = {
+                                                    triggerUserInteraction()
                                                     val mp = playerComponent.mediaPlayer()
                                                     isMuted = !isMuted
                                                     mp.audio().setMute(isMuted)
@@ -831,7 +1102,10 @@ fun ComposeVlcVodPlayer(
                                             Spacer(modifier = Modifier.width(6.dp))
 
                                             IconButton(
-                                                onClick = onToggleFullscreen,
+                                                onClick = {
+                                                    triggerUserInteraction()
+                                                    onToggleFullscreen()
+                                                },
                                                 modifier = Modifier.size(32.dp)
                                             ) {
                                                 Icon(

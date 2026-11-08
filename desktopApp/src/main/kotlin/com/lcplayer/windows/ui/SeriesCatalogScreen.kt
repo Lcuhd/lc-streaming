@@ -35,7 +35,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -74,10 +73,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lcplayer.windows.model.EpisodeItem
-import com.lcplayer.windows.model.SeasonItem
 import com.lcplayer.windows.model.SeriesDetails
 import com.lcplayer.windows.model.SeriesItem
+import com.lcplayer.windows.model.VodDetails
+import com.lcplayer.windows.model.VodMovie
 import com.lcplayer.windows.model.XtreamCategorySummary
+import com.lcplayer.windows.player.ComposeVlcVodPlayer
 import com.lcplayer.windows.ui.theme.StatusErrorText
 import com.lcplayer.windows.ui.theme.TvBackground
 import com.lcplayer.windows.ui.theme.TvCardBackground
@@ -155,6 +156,10 @@ fun SeriesCatalogScreen(
     onCloseDetailsAndReturnToCatalog: () -> Unit,
     onSelectSeason: (String, Int) -> Unit,
     onSelectEpisode: (String, String) -> Unit,
+    onStartPlayingEpisode: (EpisodeItem) -> Unit,
+    onStopPlayingEpisode: () -> Unit,
+    onResolveSeriesPlaybackUrl: suspend (episodeId: String, extension: String?) -> String?,
+    onToggleFullscreen: () -> Unit,
     onUpdateSearchQuery: (String) -> Unit,
     onRefreshCategorySeries: (String, String) -> Unit,
     onLoadAllSeries: (Boolean) -> Unit,
@@ -250,233 +255,275 @@ fun SeriesCatalogScreen(
                 )
             )
     ) {
-        // Brilho decorativo ambiente azul
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .size(450.dp)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color(0x1A0084FF), Color.Transparent)
-                    )
-                )
-        )
+        val activeEpisodeToPlay = uiState.playingEpisode
+        if (uiState.isPlayingSeriesEpisode && activeEpisodeToPlay != null) {
+            // MODO DE REPRODUÇÃO REAL DE EPISÓDIO DE SÉRIE VIA VLCJ (Etapa 10.3B)
+            val episodeTitleStr = "E${activeEpisodeToPlay.episodeNum} • ${activeEpisodeToPlay.title}"
+            val episodeCover = activeEpisodeToPlay.image ?: currentSelectedSeriesObj?.cover ?: seriesDetailsObj?.cover
 
-        Row(modifier = Modifier.fillMaxSize()) {
-            // Menu Lateral Expansível da TV
-            TvSideNavRail(
-                selectedItem = selectedNavItem,
-                isRefreshing = uiState.isLoadingSeriesCategories || uiState.isCheckingOnline,
-                onSelectItem = { item ->
-                    when (item) {
-                        TvSideNavItem.HOME -> onOpenNavSection(AppNavSection.HOME)
-                        TvSideNavItem.LIVE -> onOpenNavSection(AppNavSection.LIVE_TV)
-                        TvSideNavItem.VOD -> onOpenNavSection(AppNavSection.VOD)
-                        TvSideNavItem.SERIES -> {
-                            if (uiState.isViewingSeriesDetails) {
-                                onCloseDetailsAndReturnToCatalog()
-                            } else {
-                                selectedNavItem = TvSideNavItem.SERIES
-                            }
-                        }
-                        TvSideNavItem.REFRESH -> {
-                            if (!uiState.isLoadingSeriesCategories) {
-                                onRefreshCategories()
-                            }
-                        }
-                        TvSideNavItem.SETTINGS -> showCredentialsModal = true
-                    }
-                }
+            val episodeMovieAdapter = VodMovie(
+                streamId = activeEpisodeToPlay.id,
+                name = episodeTitleStr,
+                streamIcon = episodeCover,
+                containerExtension = activeEpisodeToPlay.containerExtension ?: "mkv",
+                categoryId = currentSelectedSeriesObj?.categoryId ?: ""
+            )
+            val episodeDetailsAdapter = VodDetails(
+                streamId = activeEpisodeToPlay.id,
+                title = episodeTitleStr,
+                movieImage = episodeCover,
+                plot = activeEpisodeToPlay.plot,
+                rating = activeEpisodeToPlay.rating,
+                duration = activeEpisodeToPlay.duration,
+                containerExtension = activeEpisodeToPlay.containerExtension ?: "mkv"
             )
 
-            // Área de Conteúdo Principal
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(start = 24.dp, top = 20.dp, end = 28.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                CompactCategoriesHeaderBar(
-                    listTitle = activeListSummary?.title ?: "LC Player",
-                    sourceName = activeListSummary?.sourceName ?: "Servidor",
-                    isConnected = uiState.isOnlineConfirmed,
-                    onReturnToLists = onReturnToLists,
-                    onShowDeviceCredentials = { showCredentialsModal = true }
+            ComposeVlcVodPlayer(
+                movie = episodeMovieAdapter,
+                details = episodeDetailsAdapter,
+                isFullscreen = uiState.isFullscreen,
+                onToggleFullscreen = onToggleFullscreen,
+                onBackToDetails = onStopPlayingEpisode,
+                onResolvePlaybackUrl = { epId, ext ->
+                    onResolveSeriesPlaybackUrl(epId, ext ?: "mkv")
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            // MODO NAVEGAÇÃO DE SÉRIES (CATÁLOGO OU DETALHES DA SÉRIE)
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Brilho decorativo ambiente azul
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(450.dp)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(Color(0x1A0084FF), Color.Transparent)
+                            )
+                        )
                 )
 
-                // Mensagem Informativa Temporária
-                AnimatedVisibility(visible = displayNoticeMsg != null) {
-                    val msg = displayNoticeMsg ?: ""
-                    Surface(
-                        color = TvSurfaceVariant,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, TvSecondaryBlue.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = null,
-                                tint = TvSecondaryBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = msg,
-                                color = TvTextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-
-                if (uiState.isViewingSeriesDetails && currentSelectedSeriesObj != null) {
-                    // MODO TELA PRÓPRIA DE DETALHES DA SÉRIE (Etapa 10.2)
-                    val activeSeasonNum = uiState.selectedSeriesId?.let { sId ->
-                        uiState.selectedSeasonNumMap[sId]
-                    } ?: seriesDetailsObj?.seasons?.firstOrNull()?.seasonNumber ?: 1
-
-                    SeriesDetailsFullView(
-                        series = currentSelectedSeriesObj,
-                        categoryObj = seriesCategoryObj,
-                        details = seriesDetailsObj,
-                        selectedSeasonNum = activeSeasonNum,
-                        selectedEpisodeId = uiState.selectedEpisodeId,
-                        isLoadingDetails = uiState.isLoadingSeriesDetails,
-                        errorMessage = uiState.seriesDetailsErrorMessage,
-                        onBackToCatalog = onCloseDetailsAndReturnToCatalog,
-                        onSelectSeason = { seasonNum ->
-                            uiState.selectedSeriesId?.let { sId ->
-                                onSelectSeason(sId, seasonNum)
+                Row(modifier = Modifier.fillMaxSize()) {
+                    // Menu Lateral Expansível da TV
+                    TvSideNavRail(
+                        selectedItem = selectedNavItem,
+                        isRefreshing = uiState.isLoadingSeriesCategories || uiState.isCheckingOnline,
+                        onSelectItem = { item ->
+                            when (item) {
+                                TvSideNavItem.HOME -> onOpenNavSection(AppNavSection.HOME)
+                                TvSideNavItem.LIVE -> onOpenNavSection(AppNavSection.LIVE_TV)
+                                TvSideNavItem.VOD -> onOpenNavSection(AppNavSection.VOD)
+                                TvSideNavItem.SERIES -> {
+                                    if (uiState.isViewingSeriesDetails) {
+                                        onCloseDetailsAndReturnToCatalog()
+                                    } else {
+                                        selectedNavItem = TvSideNavItem.SERIES
+                                    }
+                                }
+                                TvSideNavItem.REFRESH -> {
+                                    if (!uiState.isLoadingSeriesCategories) {
+                                        onRefreshCategories()
+                                    }
+                                }
+                                TvSideNavItem.SETTINGS -> showCredentialsModal = true
                             }
-                        },
-                        onSelectEpisode = onSelectEpisode,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
+                        }
                     )
-                } else {
-                    // MODO CATÁLOGO EM 2 COLUNAS (Categorias + Grid de Capas)
-                    OutlinedTextField(
-                        value = uiState.seriesSearchQuery,
-                        onValueChange = onUpdateSearchQuery,
-                        textStyle = TextStyle(
-                            fontSize = 13.sp,
-                            color = TvTextPrimary,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        placeholder = {
-                            Text(
-                                text = "Pesquisar séries no catálogo...",
-                                fontSize = 13.sp,
-                                color = TvTextMuted,
-                                fontWeight = FontWeight.Medium
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = "Buscar",
-                                tint = TvSecondaryBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        trailingIcon = {
-                            if (uiState.seriesSearchQuery.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { onUpdateSearchQuery("") },
-                                    modifier = Modifier.size(24.dp)
+
+                    // Área de Conteúdo Principal
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(start = 24.dp, top = 20.dp, end = 28.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        CompactCategoriesHeaderBar(
+                            listTitle = activeListSummary?.title ?: "LC Player",
+                            sourceName = activeListSummary?.sourceName ?: "Servidor",
+                            isConnected = uiState.isOnlineConfirmed,
+                            onReturnToLists = onReturnToLists,
+                            onShowDeviceCredentials = { showCredentialsModal = true }
+                        )
+
+                        // Mensagem Informativa Temporária
+                        AnimatedVisibility(visible = displayNoticeMsg != null) {
+                            val msg = displayNoticeMsg ?: ""
+                            Surface(
+                                color = TvSurfaceVariant,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, TvSecondaryBlue.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Clear,
-                                        contentDescription = "Limpar busca",
-                                        tint = TvTextMuted,
-                                        modifier = Modifier.size(16.dp)
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = TvSecondaryBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = msg,
+                                        color = TvTextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
                                     )
                                 }
                             }
-                        },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = TvFocusBorder,
-                            unfocusedBorderColor = TvSurfaceVariant,
-                            focusedContainerColor = TvCardBackground,
-                            unfocusedContainerColor = TvCardBackground,
-                            focusedTextColor = TvTextPrimary,
-                            unfocusedTextColor = TvTextPrimary
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 50.dp)
-                    )
+                        }
 
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            // Coluna 1: Categorias de Séries
-                            SeriesCategoryListPanel(
-                                categories = uiState.seriesCategories,
-                                selectedCategoryId = uiState.selectedSeriesCategoryId,
-                                isLoading = uiState.isLoadingSeriesCategories,
-                                errorMessage = uiState.seriesCategoriesErrorMessage,
-                                onSelectCategory = onSelectCategory,
-                                onRefreshCategories = onRefreshCategories,
-                                modifier = Modifier
-                                    .width(260.dp)
-                                    .fillMaxHeight()
-                            )
+                        if (uiState.isViewingSeriesDetails && currentSelectedSeriesObj != null) {
+                            // MODO TELA PRÓPRIA DE DETALHES DA SÉRIE (Etapa 10.2)
+                            val activeSeasonNum = uiState.selectedSeriesId?.let { sId ->
+                                uiState.selectedSeasonNumMap[sId]
+                            } ?: seriesDetailsObj?.seasons?.firstOrNull()?.seasonNumber ?: 1
 
-                            // Coluna 2: Grid de Capas do Catálogo de Séries
-                            SeriesCatalogGridPanel(
-                                selectedCategory = selectedCategoryObj,
-                                rawSeriesList = rawDisplaySeries,
-                                filteredSeriesList = filteredDisplaySeries,
-                                isLoading = if (isGlobalSearchActive) uiState.isLoadingAllSeriesStreams else isCategoryLoading,
-                                errorMessage = if (isGlobalSearchActive) uiState.allSeriesStreamsErrorMessage else selectedCategoryObj?.let { uiState.seriesStreamsErrorMap[it.id] },
-                                isGlobalSearchActive = isGlobalSearchActive,
-                                selectedSeriesId = uiState.selectedSeriesId,
-                                onSelectSeries = { seriesId ->
-                                    onSelectSeriesAndShowDetails(seriesId)
+                            SeriesDetailsFullView(
+                                series = currentSelectedSeriesObj,
+                                categoryObj = seriesCategoryObj,
+                                details = seriesDetailsObj,
+                                selectedSeasonNum = activeSeasonNum,
+                                selectedEpisodeId = uiState.selectedEpisodeId,
+                                isLoadingDetails = uiState.isLoadingSeriesDetails,
+                                errorMessage = uiState.seriesDetailsErrorMessage,
+                                onBackToCatalog = onCloseDetailsAndReturnToCatalog,
+                                onSelectSeason = { seasonNum ->
+                                    uiState.selectedSeriesId?.let { sId ->
+                                        onSelectSeason(sId, seasonNum)
+                                    }
                                 },
-                                onRetrySeries = {
-                                    if (isGlobalSearchActive) {
-                                        onLoadAllSeries(true)
-                                    } else {
-                                        selectedCategoryObj?.let { cat ->
-                                            onRefreshCategorySeries(cat.id, cat.name)
+                                onSelectEpisode = { epId, epTitle ->
+                                    onSelectEpisode(epId, epTitle)
+                                },
+                                onStartPlayingEpisode = onStartPlayingEpisode,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            )
+                        } else {
+                            // MODO CATÁLOGO EM 2 COLUNAS (Categorias + Grid de Capas)
+                            OutlinedTextField(
+                                value = uiState.seriesSearchQuery,
+                                onValueChange = onUpdateSearchQuery,
+                                textStyle = TextStyle(
+                                    fontSize = 13.sp,
+                                    color = TvTextPrimary,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                placeholder = {
+                                    Text(
+                                        text = "Pesquisar séries no catálogo...",
+                                        fontSize = 13.sp,
+                                        color = TvTextMuted,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = "Buscar",
+                                        tint = TvSecondaryBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (uiState.seriesSearchQuery.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = { onUpdateSearchQuery("") },
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Clear,
+                                                contentDescription = "Limpar busca",
+                                                tint = TvTextMuted,
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         }
                                     }
                                 },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = TvFocusBorder,
+                                    unfocusedBorderColor = TvSurfaceVariant,
+                                    focusedContainerColor = TvCardBackground,
+                                    unfocusedContainerColor = TvCardBackground,
+                                    focusedTextColor = TvTextPrimary,
+                                    unfocusedTextColor = TvTextPrimary
+                                ),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
                             )
+
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    // Coluna 1: Categorias de Séries
+                                    SeriesCategoryListPanel(
+                                        categories = uiState.seriesCategories,
+                                        selectedCategoryId = uiState.selectedSeriesCategoryId,
+                                        isLoading = uiState.isLoadingSeriesCategories,
+                                        errorMessage = uiState.seriesCategoriesErrorMessage,
+                                        onSelectCategory = onSelectCategory,
+                                        onRefreshCategories = onRefreshCategories,
+                                        modifier = Modifier
+                                            .width(260.dp)
+                                            .fillMaxHeight()
+                                    )
+
+                                    // Coluna 2: Grid de Capas do Catálogo de Séries
+                                    SeriesCatalogGridPanel(
+                                        selectedCategory = selectedCategoryObj,
+                                        rawSeriesList = rawDisplaySeries,
+                                        filteredSeriesList = filteredDisplaySeries,
+                                        isLoading = if (isGlobalSearchActive) uiState.isLoadingAllSeriesStreams else isCategoryLoading,
+                                        errorMessage = if (isGlobalSearchActive) uiState.allSeriesStreamsErrorMessage else selectedCategoryObj?.let { uiState.seriesStreamsErrorMap[it.id] },
+                                        isGlobalSearchActive = isGlobalSearchActive,
+                                        selectedSeriesId = uiState.selectedSeriesId,
+                                        onSelectSeries = { seriesId ->
+                                            onSelectSeriesAndShowDetails(seriesId)
+                                        },
+                                        onRetrySeries = {
+                                            if (isGlobalSearchActive) {
+                                                onLoadAllSeries(true)
+                                            } else {
+                                                selectedCategoryObj?.let { cat ->
+                                                    onRefreshCategorySeries(cat.id, cat.name)
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
 
-        // Modal de Informações do Dispositivo
-        if (showCredentialsModal && uiState.credentials != null) {
-            DeviceCredentialsModalDialog(
-                credentials = uiState.credentials,
-                isOnlineConfirmed = uiState.isOnlineConfirmed,
-                onDismiss = { showCredentialsModal = false }
-            )
+                // Modal de Informações do Dispositivo
+                if (showCredentialsModal && uiState.credentials != null) {
+                    DeviceCredentialsModalDialog(
+                        credentials = uiState.credentials,
+                        isOnlineConfirmed = uiState.isOnlineConfirmed,
+                        onDismiss = { showCredentialsModal = false }
+                    )
+                }
+            }
         }
     }
 }
@@ -945,6 +992,7 @@ private fun SeriesDetailsFullView(
     onBackToCatalog: () -> Unit,
     onSelectSeason: (Int) -> Unit,
     onSelectEpisode: (String, String) -> Unit,
+    onStartPlayingEpisode: (EpisodeItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -1267,7 +1315,10 @@ private fun SeriesDetailsFullView(
                                         EpisodeCard(
                                             episode = episode,
                                             isSelected = isSelected,
-                                            onClick = { onSelectEpisode(episode.id, "E${episode.episodeNum} - ${episode.title}") }
+                                            onClick = {
+                                                onSelectEpisode(episode.id, "E${episode.episodeNum} • ${episode.title}")
+                                                onStartPlayingEpisode(episode)
+                                            }
                                         )
                                     }
                                 }
@@ -1310,7 +1361,7 @@ private fun EpisodeCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Thumb / Capa do Episódio (16:9 ou 2:3)
+            // Thumb / Capa do Episódio (16:9)
             Box(
                 modifier = Modifier
                     .size(width = 100.dp, height = 60.dp)
@@ -1374,6 +1425,30 @@ private fun EpisodeCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+
+            // Botão "Assistir Episódio"
+            OutlinedButton(
+                onClick = onClick,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = TvSecondaryBlue,
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.height(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = "Assistir Episódio",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "Assistir",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }
