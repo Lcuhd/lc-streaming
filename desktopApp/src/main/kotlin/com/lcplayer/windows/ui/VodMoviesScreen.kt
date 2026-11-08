@@ -356,6 +356,7 @@ fun VodMoviesScreen(
                                 details = vodDetailsObj,
                                 isLoadingDetails = uiState.isLoadingVodDetails,
                                 errorMessage = uiState.vodDetailsErrorMessage,
+                                isPlayingMovie = uiState.isPlayingVodMovie,
                                 onBackToCatalog = onCloseDetailsAndReturnToCatalog,
                                 onPlayClick = onStartPlayingMovie,
                                 modifier = Modifier
@@ -939,6 +940,7 @@ private fun VodMovieDetailsFullView(
     details: VodDetails?,
     isLoadingDetails: Boolean,
     errorMessage: String?,
+    isPlayingMovie: Boolean = false,
     onBackToCatalog: () -> Unit,
     onPlayClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -1153,28 +1155,52 @@ private fun VodMovieDetailsFullView(
                         }
                     }
 
-                    // Botão Azul "Assistir Filme"
+                    // Botão Destaque Azul "Assistir Filme" com Gestão de Estados e Prevenção de Cliques Duplicados
+                    val isButtonEnabled = !isLoadingDetails && !isPlayingMovie
+
                     OutlinedButton(
-                        onClick = onPlayClick,
+                        onClick = {
+                            if (isButtonEnabled) {
+                                onPlayClick()
+                            }
+                        },
+                        enabled = isButtonEnabled,
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = TvSecondaryBlue,
-                            contentColor = Color.White
+                            containerColor = if (isButtonEnabled) TvSecondaryBlue else TvSurfaceVariant,
+                            contentColor = if (isButtonEnabled) Color.White else TvTextMuted,
+                            disabledContainerColor = TvSurfaceVariant,
+                            disabledContentColor = TvTextMuted
                         ),
+                        border = BorderStroke(1.dp, if (isButtonEnabled) TvFocusBorder else TvSurfaceVariant),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.height(44.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = "Assistir Filme",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Assistir Filme",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        if (isLoadingDetails) {
+                            CircularProgressIndicator(
+                                color = TvTextMuted,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Carregando...",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Assistir Filme",
+                                tint = if (isButtonEnabled) Color.White else TvTextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Assistir Filme",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
 
                     // Sinopse / Plot
