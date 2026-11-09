@@ -55,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +76,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lcplayer.windows.model.ContentProgressItem
+import com.lcplayer.windows.model.PlaybackSessionIdentity
+import com.lcplayer.windows.model.ProgressContentType
 import com.lcplayer.windows.model.VodDetails
 import com.lcplayer.windows.model.VodMovie
 import com.lcplayer.windows.ui.theme.StatusErrorText
@@ -106,20 +110,20 @@ import uk.co.caprica.vlcj.player.component.EmbeddedMediaPlayerComponent
  *    - Os controles aparecem ao iniciar e desaparecem após 4 segundos de inatividade do mouse.
  *    - Reaparecem ao mover ou clicar o mouse.
  *    - Permanecem visíveis quando o vídeo está pausado ou o menu de legendas está aberto.
- * 3. CAPTURA SEGURO E CONFIÁVEL DE TECLADO E MOUSE (AWT TOOLKIT):
- *    - Registra ouvintes AWT no videoSurfaceComponent do VLCJ e no Toolkit AWT para capturar eventos de mouse e teclas (ESC, Espaço, Setas)
- *      mesmo quando o Canvas AWT nativo adquire o foco do sistema operacional no Fullscreen.
- * 4. NAVEGAÇÃO TEMPORAL (SEEK VOD) E CONTROLES:
- *    - Barra de progresso interativa, tempo decorrido/total, Play/Pause, +/-10s, Mute/Unmute, legendas CC e Fullscreen.
+ * 3. CONTROLADOR DE SESSÃO E PROGRESSO EM REAL-TIME:
+ *    - Gerencia e notifica a posição e duração através de VlcPlayerProgressHandler.
  */
 @Composable
 fun ComposeVlcVodPlayer(
     movie: VodMovie,
     details: VodDetails? = null,
+    sessionIdentity: PlaybackSessionIdentity? = null,
     isFullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
     onBackToDetails: () -> Unit = {},
     onResolvePlaybackUrl: suspend (streamId: String, extension: String?) -> String?,
+    onSaveSessionProgress: ((session: PlaybackSessionIdentity, positionMs: Long, durationMs: Long, forceCompleted: Boolean, updatedAt: Long) -> Unit)? = null,
+    onLoadSessionProgress: suspend (session: PlaybackSessionIdentity) -> ContentProgressItem? = { null },
     modifier: Modifier = Modifier
 ) {
     var isLibVlcAvailable by remember { mutableStateOf<Boolean?>(null) }
@@ -141,6 +145,40 @@ fun ComposeVlcVodPlayer(
     var isSubtitleMenuOpen by remember { mutableStateOf(false) }
     var subtitleTracks by remember { mutableStateOf<List<TrackDescription>>(emptyList()) }
     var selectedSubtitleTrackId by remember { mutableStateOf(-1) }
+
+    val activeSession = sessionIdentity ?: remember(movie.streamId) {
+        PlaybackSessionIdentity(
+            listId = "",
+            contentType = ProgressContentType.VOD,
+            contentId = movie.streamId
+        )
+    }
+
+    var savedProgressItem by remember(activeSession) { mutableStateOf<ContentProgressItem?>(null) }
+    var resumeState by remember(activeSession) { mutableStateOf(ResumeState.LOADING) }
+    var progressLoadCompleted by remember(activeSession) { mutableStateOf(false) }
+    var resumeController by remember(activeSession) { mutableStateOf<VodResumeController?>(null) }
+
+    val currentOnSaveSessionProgress = rememberUpdatedState(onSaveSessionProgress)
+    val currentResumeState = rememberUpdatedState(resumeState)
+
+    fun isSaveAuthorized(currentPos: Long): Boolean {
+        val ctrl = resumeController ?: return false
+        return ctrl.isSaveAuthorized(currentPos)
+    }
+
+    val progressHandler = remember(activeSession) {
+        VlcPlayerProgressHandler(
+            session = activeSession,
+            onSaveProgress = { session, pos, dur, completed, timestamp ->
+                if (isSaveAuthorized(pos)) {
+                    currentOnSaveSessionProgress.value?.invoke(session, pos, dur, completed, timestamp)
+                } else {
+                    println("[LCPlayer VodPlayer] onSaveProgress blocked by authorization guard for session $session at pos $pos")
+                }
+            }
+        )
+    }
 
     val coroutineScope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
@@ -204,6 +242,34 @@ fun ComposeVlcVodPlayer(
             }
         } else {
             null
+        }
+    }
+
+    fun getCurrentPlayerPosition(): Long {
+        val comp = playerComponent ?: return currentTimeMs
+        return try {
+            val t = comp.mediaPlayer().status().time()
+            if (t > 0L) t else currentTimeMs
+        } catch (_: Throwable) {
+            currentTimeMs
+        }
+    }
+
+    fun safeOnPause() {
+        val pos = getCurrentPlayerPosition()
+        if (isSaveAuthorized(pos)) {
+            progressHandler.onPause(pos, totalDurationMs)
+        } else {
+            println("[LCPlayer VodPlayer] onPause blocked: resumption pending or loading (state=${currentResumeState.value}, pos=$pos)")
+        }
+    }
+
+    fun safeOnPlayerExit() {
+        val pos = getCurrentPlayerPosition()
+        if (isSaveAuthorized(pos)) {
+            progressHandler.onPlayerExit(pos, totalDurationMs)
+        } else {
+            println("[LCPlayer VodPlayer] onPlayerExit blocked: resumption pending or loading (state=${currentResumeState.value}, pos=$pos)")
         }
     }
 
@@ -379,6 +445,7 @@ fun ComposeVlcVodPlayer(
                                             if (isPlaying) {
                                                 mp.controls().pause()
                                                 isPlaying = false
+                                                safeOnPause()
                                             } else {
                                                 mp.controls().play()
                                                 isPlaying = true
@@ -390,6 +457,7 @@ fun ComposeVlcVodPlayer(
                                             val newTime = (currentTimeMs - 10000L).coerceAtLeast(0L)
                                             currentTimeMs = newTime
                                             comp.mediaPlayer().controls().setTime(newTime)
+                                            progressHandler?.onSeekFinished(newTime, totalDurationMs)
                                         } catch (_: Throwable) {}
                                     }
                                     java.awt.event.KeyEvent.VK_RIGHT -> {
@@ -398,6 +466,7 @@ fun ComposeVlcVodPlayer(
                                             val newTime = (currentTimeMs + 10000L).coerceAtMost(targetMax)
                                             currentTimeMs = newTime
                                             comp.mediaPlayer().controls().setTime(newTime)
+                                            progressHandler?.onSeekFinished(newTime, totalDurationMs)
                                         } catch (_: Throwable) {}
                                     }
                                 }
@@ -425,19 +494,47 @@ fun ComposeVlcVodPlayer(
     }
 
     // Registro determinístico do ouvinte de eventos do VLCJ e legendas
-    DisposableEffect(playerComponent, movie.streamId) {
+    DisposableEffect(playerComponent, activeSession) {
         val comp = playerComponent
         if (comp != null) {
             val mediaPlayer = comp.mediaPlayer()
-            val boundStreamId = movie.streamId
+            val boundSession = activeSession
 
             val eventListener = object : MediaPlayerEventAdapter() {
                 override fun playing(mediaPlayer: MediaPlayer?) {
                     coroutineScope.launch(Dispatchers.Main) {
-                        if (movie.streamId == boundStreamId) {
+                        if (activeSession == boundSession && movie.streamId == boundSession.contentId) {
                             isLoading = false
                             errorMessage = null
                             isPlaying = true
+
+                            val ctrl = resumeController
+                            if (ctrl != null) {
+                                ctrl.onPlaying()
+                                resumeState = ctrl.resumeState
+                                val targetPos = ctrl.resumePositionMs
+
+                                if (ctrl.resumeState == ResumeState.PENDING_SEEK && targetPos > 0L) {
+                                    try {
+                                        comp.mediaPlayer().controls().setTime(targetPos)
+                                        println("[LCPlayer VodPlayer] Requested async resume seek to target=$targetPos ms")
+
+                                        coroutineScope.launch {
+                                            delay(3000)
+                                            val currentCtrl = resumeController
+                                            if (currentCtrl != null && currentCtrl.resumeState == ResumeState.PENDING_SEEK) {
+                                                currentCtrl.onTimeoutFallback()
+                                                resumeState = currentCtrl.resumeState
+                                                println("[LCPlayer VodPlayer] Resume seek timeout/fallback triggered. Checkpoint protected.")
+                                            }
+                                        }
+                                    } catch (e: Throwable) {
+                                        println("[LCPlayer VodPlayer] Failed to apply resume seek: ${e.message}")
+                                        ctrl.onTimeoutFallback()
+                                        resumeState = ctrl.resumeState
+                                    }
+                                }
+                            }
 
                             // Força a ativação e desmutagem do dispositivo de áudio do LibVLC após a abertura da mídia
                             try {
@@ -457,23 +554,47 @@ fun ComposeVlcVodPlayer(
 
                 override fun timeChanged(mediaPlayer: MediaPlayer?, newTime: Long) {
                     coroutineScope.launch(Dispatchers.Main) {
-                        if (movie.streamId == boundStreamId && !isUserSeeking) {
+                        if (activeSession == boundSession && movie.streamId == boundSession.contentId && !isUserSeeking) {
+                            val ctrl = resumeController
+                            if (ctrl == null || !ctrl.progressLoadCompleted) {
+                                return@launch
+                            }
+
+                            val authorized = ctrl.onTimeChanged(newTime)
+                            resumeState = ctrl.resumeState
+
+                            if (!authorized) {
+                                return@launch
+                            }
+
                             currentTimeMs = newTime
+                            if (isSaveAuthorized(newTime)) {
+                                progressHandler.onTimeChanged(newTime, totalDurationMs, isPlaying, isUserSeeking)
+                            }
                         }
                     }
                 }
 
                 override fun lengthChanged(mediaPlayer: MediaPlayer?, newLength: Long) {
                     coroutineScope.launch(Dispatchers.Main) {
-                        if (movie.streamId == boundStreamId) {
+                        if (activeSession == boundSession && movie.streamId == boundSession.contentId) {
                             totalDurationMs = newLength
+                        }
+                    }
+                }
+
+                override fun finished(mediaPlayer: MediaPlayer?) {
+                    coroutineScope.launch(Dispatchers.Main) {
+                        if (activeSession == boundSession && movie.streamId == boundSession.contentId) {
+                            isPlaying = false
+                            progressHandler.onMediaFinished(totalDurationMs)
                         }
                     }
                 }
 
                 override fun error(mediaPlayer: MediaPlayer?) {
                     coroutineScope.launch(Dispatchers.Main) {
-                        if (movie.streamId == boundStreamId) {
+                        if (activeSession == boundSession && movie.streamId == boundSession.contentId) {
                             isLoading = false
                             errorMessage = "Não foi possível reproduzir o vídeo do filme."
                             isPlaying = false
@@ -488,6 +609,10 @@ fun ComposeVlcVodPlayer(
                 try {
                     mediaPlayer.events().removeMediaPlayerEventListener(eventListener)
                 } catch (_: Throwable) {}
+
+                if (boundSession.listId.isNotBlank() && boundSession.contentId.isNotBlank()) {
+                    safeOnPlayerExit()
+                }
             }
         } else {
             onDispose {}
@@ -495,7 +620,7 @@ fun ComposeVlcVodPlayer(
     }
 
     // Resolução e início da reprodução no VLCJ
-    LaunchedEffect(movie.streamId, isLibVlcAvailable, retryTrigger) {
+    LaunchedEffect(activeSession, isLibVlcAvailable, retryTrigger) {
         if (isLibVlcAvailable == true && playerComponent != null) {
             isLoading = true
             errorMessage = null
@@ -504,6 +629,22 @@ fun ComposeVlcVodPlayer(
             subtitleTracks = emptyList()
             selectedSubtitleTrackId = -1
             isSubtitleMenuOpen = false
+            resumeState = ResumeState.LOADING
+            progressLoadCompleted = false
+
+            // 1. Recupera o progresso ANTES de iniciar a reprodução (padrão Android)
+            val savedItem = withContext(Dispatchers.IO) {
+                try {
+                    onLoadSessionProgress(activeSession)
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            savedProgressItem = savedItem
+            val controller = VodResumeController(savedItem)
+            resumeController = controller
+            progressLoadCompleted = controller.progressLoadCompleted
+            resumeState = controller.resumeState
 
             val mediaPlayer = playerComponent.mediaPlayer()
 
@@ -597,6 +738,7 @@ fun ComposeVlcVodPlayer(
                                     if (isPlaying) {
                                         mp.controls().pause()
                                         isPlaying = false
+                                        safeOnPause()
                                     } else {
                                         mp.controls().play()
                                         isPlaying = true
@@ -612,6 +754,7 @@ fun ComposeVlcVodPlayer(
                                     val newTime = (currentTimeMs - 10000L).coerceAtLeast(0L)
                                     currentTimeMs = newTime
                                     comp.mediaPlayer().controls().setTime(newTime)
+                                    progressHandler?.onSeekFinished(newTime, totalDurationMs)
                                 } catch (_: Throwable) {}
                             }
                             true
@@ -624,6 +767,7 @@ fun ComposeVlcVodPlayer(
                                     val newTime = (currentTimeMs + 10000L).coerceAtMost(targetMax)
                                     currentTimeMs = newTime
                                     comp.mediaPlayer().controls().setTime(newTime)
+                                    progressHandler?.onSeekFinished(newTime, totalDurationMs)
                                 } catch (_: Throwable) {}
                             }
                             true
@@ -938,6 +1082,7 @@ fun ComposeVlcVodPlayer(
                                                 triggerUserInteraction()
                                                 try {
                                                     playerComponent.mediaPlayer().controls().setTime(currentTimeMs)
+                                                    progressHandler?.onSeekFinished(currentTimeMs, totalDurationMs)
                                                 } catch (_: Throwable) {}
                                             },
                                             valueRange = 0f..(totalDurationMs.coerceAtLeast(1L).toFloat()),
@@ -990,6 +1135,7 @@ fun ComposeVlcVodPlayer(
                                                         val newTime = (currentTimeMs - 10000L).coerceAtLeast(0L)
                                                         currentTimeMs = newTime
                                                         playerComponent.mediaPlayer().controls().setTime(newTime)
+                                                        progressHandler?.onSeekFinished(newTime, totalDurationMs)
                                                     } catch (_: Throwable) {}
                                                 },
                                                 modifier = Modifier.size(32.dp)
@@ -1010,6 +1156,7 @@ fun ComposeVlcVodPlayer(
                                                     if (isPlaying) {
                                                         mp.controls().pause()
                                                         isPlaying = false
+                                                        safeOnPause()
                                                     } else {
                                                         mp.controls().play()
                                                         isPlaying = true
@@ -1034,6 +1181,7 @@ fun ComposeVlcVodPlayer(
                                                         val newTime = (currentTimeMs + 10000L).coerceAtMost(targetMax)
                                                         currentTimeMs = newTime
                                                         playerComponent.mediaPlayer().controls().setTime(newTime)
+                                                        progressHandler?.onSeekFinished(newTime, totalDurationMs)
                                                     } catch (_: Throwable) {}
                                                 },
                                                 modifier = Modifier.size(32.dp)

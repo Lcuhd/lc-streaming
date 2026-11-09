@@ -1,12 +1,15 @@
 package com.lcplayer.windows.repository
 
+import com.lcplayer.windows.identity.WindowsContentProgressStorage
 import com.lcplayer.windows.identity.WindowsIdentityStorage
 import com.lcplayer.windows.model.ActivationStatus
+import com.lcplayer.windows.model.ContentProgressItem
 import com.lcplayer.windows.model.DeviceCredentials
 import com.lcplayer.windows.model.DeviceListModel
 import com.lcplayer.windows.model.DeviceListSummary
 import com.lcplayer.windows.model.ListStatus
 import com.lcplayer.windows.model.LiveCategoriesResult
+import com.lcplayer.windows.model.ProgressContentType
 import com.lcplayer.windows.model.LiveStreamsResult
 import com.lcplayer.windows.model.SeriesCategoriesResult
 import com.lcplayer.windows.model.SeriesDetailsResult
@@ -76,6 +79,7 @@ sealed class DeviceCheckResult {
 class WindowsDeviceRepository(
     private val identityStorage: WindowsIdentityStorage = WindowsIdentityStorage(),
     private val apiClient: WindowsLcAdminApiClient = WindowsLcAdminApiClient(),
+    private val progressStorage: WindowsContentProgressStorage = WindowsContentProgressStorage(),
     private val xtreamLiveClient: XtreamLiveClient = XtreamLiveClient(),
     private val xtreamEpgClient: XtreamEpgClient = XtreamEpgClient(),
     private val xtreamVodClient: XtreamVodClient = XtreamVodClient(),
@@ -826,6 +830,97 @@ class WindowsDeviceRepository(
             episodeId = episodeId,
             extension = extension
         )
+    }
+
+    /**
+     * Salva o progresso de reprodução local para um Filme VOD ou Episódio de Série.
+     * Trata exceções de armazenamento sem interromper o aplicativo.
+     */
+    suspend fun saveContentProgress(
+        listId: String,
+        contentType: ProgressContentType,
+        contentId: String,
+        episodeId: String? = null,
+        positionMs: Long,
+        durationMs: Long,
+        forceCompleted: Boolean = false,
+        updatedAt: Long = System.currentTimeMillis()
+    ): ContentProgressItem? = withContext(ioDispatcher) {
+        if (listId.isBlank() || contentId.isBlank()) return@withContext null
+        try {
+            progressStorage.saveProgress(
+                listId = listId,
+                contentType = contentType,
+                contentId = contentId,
+                episodeId = episodeId,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                forceCompleted = forceCompleted,
+                updatedAt = updatedAt
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Obtém o progresso de reprodução local para a chave informada.
+     */
+    suspend fun getContentProgress(progressKey: String): ContentProgressItem? = withContext(ioDispatcher) {
+        if (progressKey.isBlank()) return@withContext null
+        try {
+            progressStorage.getProgress(progressKey)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Retorna a lista de itens de progresso para a lista informada.
+     */
+    suspend fun getContentProgressForList(listId: String): List<ContentProgressItem> = withContext(ioDispatcher) {
+        if (listId.isBlank()) return@withContext emptyList()
+        try {
+            progressStorage.getProgressForList(listId)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
+     * Retorna o progresso de episódios de uma série específica.
+     */
+    suspend fun getSeriesProgress(listId: String, seriesId: String): List<ContentProgressItem> = withContext(ioDispatcher) {
+        if (listId.isBlank() || seriesId.isBlank()) return@withContext emptyList()
+        try {
+            progressStorage.getSeriesProgress(listId, seriesId)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
+     * Marca ou desmarca manualmente a conclusão de um conteúdo (✓).
+     */
+    suspend fun markContentCompleted(
+        listId: String,
+        contentType: ProgressContentType,
+        contentId: String,
+        episodeId: String? = null,
+        completed: Boolean
+    ): ContentProgressItem? = withContext(ioDispatcher) {
+        if (listId.isBlank() || contentId.isBlank()) return@withContext null
+        try {
+            progressStorage.markCompleted(
+                listId = listId,
+                contentType = contentType,
+                contentId = contentId,
+                episodeId = episodeId,
+                completed = completed
+            )
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /**

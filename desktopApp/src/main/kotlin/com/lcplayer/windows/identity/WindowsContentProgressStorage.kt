@@ -67,7 +67,8 @@ class WindowsContentProgressStorage(
         episodeId: String? = null,
         positionMs: Long,
         durationMs: Long,
-        forceCompleted: Boolean = false
+        forceCompleted: Boolean = false,
+        updatedAt: Long = System.currentTimeMillis()
     ): ContentProgressItem {
         val cleanListId = listId.trim()
         val cleanContentId = contentId.trim()
@@ -87,6 +88,11 @@ class WindowsContentProgressStorage(
             val currentMap = loadExistingProgressInternal().toMutableMap()
             val existingItem = currentMap[targetKey]
 
+            // 1. Proteção contra gravações obsoletas com timestamp estritamente anterior
+            if (existingItem != null && existingItem.updatedAt > updatedAt) {
+                return@executeWithFileLock existingItem
+            }
+
             val isAlreadyCompleted = existingItem?.completed == true
             val isAutoCompleted = isAlreadyCompleted || ContentProgressItem.isCompleted(positionMs, durationMs, forceCompleted)
 
@@ -97,6 +103,16 @@ class WindowsContentProgressStorage(
                 positionMs.coerceAtLeast(0L)
             }
 
+            // 2. Proteção para timestamps iguais: se o item existente já estiver concluído ou tiver uma posição mais recente, rejeita sobrescrita desatualizada
+            if (existingItem != null && existingItem.updatedAt == updatedAt) {
+                if (existingItem.completed && !isAutoCompleted) {
+                    return@executeWithFileLock existingItem
+                }
+                if (existingItem.positionMs > finalPositionMs && !forceCompleted && !isAutoCompleted) {
+                    return@executeWithFileLock existingItem
+                }
+            }
+
             val updatedItem = ContentProgressItem(
                 listId = cleanListId,
                 contentType = contentType,
@@ -105,7 +121,7 @@ class WindowsContentProgressStorage(
                 positionMs = finalPositionMs,
                 durationMs = safeDuration,
                 completed = isAutoCompleted,
-                updatedAt = System.currentTimeMillis()
+                updatedAt = updatedAt
             )
 
             currentMap[updatedItem.progressKey] = updatedItem

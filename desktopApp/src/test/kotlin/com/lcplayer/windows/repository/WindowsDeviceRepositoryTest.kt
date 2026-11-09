@@ -59,7 +59,7 @@ class WindowsDeviceRepositoryTest {
         identityStorage = WindowsIdentityStorage(tempDir)
         apiClient = WindowsLcAdminApiClient(baseUrl = baseUrl)
         xtreamClient = XtreamLiveClient()
-        repository = WindowsDeviceRepository(identityStorage, apiClient, xtreamClient, ioDispatcher = Dispatchers.Unconfined)
+        repository = WindowsDeviceRepository(identityStorage, apiClient, xtreamLiveClient = xtreamClient, ioDispatcher = Dispatchers.Unconfined)
     }
 
     @AfterTest

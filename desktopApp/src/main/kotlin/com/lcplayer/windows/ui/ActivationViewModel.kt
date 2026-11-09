@@ -3,10 +3,13 @@ package com.lcplayer.windows.ui
 import com.lcplayer.windows.identity.IdentityCorruptedException
 import com.lcplayer.windows.identity.IdentityStorageException
 import com.lcplayer.windows.model.ActivationStatus
+import com.lcplayer.windows.model.ContentProgressItem
 import com.lcplayer.windows.model.DeviceCredentials
 import com.lcplayer.windows.model.DeviceListSummary
 import com.lcplayer.windows.model.EpisodeItem
 import com.lcplayer.windows.model.LiveCategoriesResult
+import com.lcplayer.windows.model.PlaybackSessionIdentity
+import com.lcplayer.windows.model.ProgressContentType
 import com.lcplayer.windows.model.LiveStreamChannelSummary
 import com.lcplayer.windows.model.LiveStreamsResult
 import com.lcplayer.windows.model.SeriesCategoriesResult
@@ -1009,6 +1012,134 @@ class ActivationViewModel(
             isViewingVodDetails = false,
             isLoadingVodDetails = false,
             vodDetailsErrorMessage = null
+        )
+    }
+
+    /**
+     * Consulta o progresso de reprodução salvo para a sessão especificada, validando a autorização da lista.
+     */
+    suspend fun getSessionProgress(session: PlaybackSessionIdentity): ContentProgressItem? {
+        val currentState = _uiState.value
+        val targetListId = session.listId.trim()
+        val contentId = session.contentId.trim()
+        if (targetListId.isBlank() || contentId.isBlank()) return null
+        val isListAuthorized = currentState.listSummaries.any { it.id == targetListId } ||
+                targetListId == currentState.selectedListId ||
+                targetListId == currentState.primaryListId
+        if (!isListAuthorized) return null
+        return repository.getContentProgress(session.progressKey)
+    }
+
+    /**
+     * Salva o progresso de reprodução baseado na identidade imutável da sessão de reprodução.
+     * Funciona mesmo durante o encerramento do player sem depender do estado mutável momentâneo da UI.
+     */
+    fun saveSessionProgress(
+        session: PlaybackSessionIdentity,
+        positionMs: Long,
+        durationMs: Long,
+        forceCompleted: Boolean = false,
+        updatedAt: Long = System.currentTimeMillis()
+    ) {
+        val currentState = _uiState.value
+        val targetListId = session.listId.trim()
+        val contentId = session.contentId.trim()
+        val episodeId = session.episodeId?.trim()?.ifBlank { null }
+
+        println("[LCPlayer Progress VM] saveSessionProgress request: listId=$targetListId, contentId=$contentId, pos=$positionMs, dur=$durationMs, completed=$forceCompleted")
+
+        if (targetListId.isBlank()) {
+            println("[LCPlayer Progress VM] Rejected: listId is blank/absent.")
+            return
+        }
+        if (contentId.isBlank()) {
+            println("[LCPlayer Progress VM] Rejected: contentId is blank.")
+            return
+        }
+        if (session.contentType == ProgressContentType.SERIES && episodeId.isNullOrBlank()) {
+            println("[LCPlayer Progress VM] Rejected: series episodeId is blank.")
+            return
+        }
+
+        // Validação estrita de autorização da lista sem fallback arbitrário
+        val isListAuthorized = currentState.listSummaries.any { it.id == targetListId } ||
+                targetListId == currentState.selectedListId ||
+                targetListId == currentState.primaryListId
+
+        if (!isListAuthorized) {
+            println("[LCPlayer Progress VM] Rejected: listId=$targetListId is not authorized (not found in listSummaries, selectedListId, or primaryListId).")
+            return
+        }
+
+        println("[LCPlayer Progress VM] Authorized: Saving progress for list=$targetListId, content=$contentId, pos=$positionMs")
+
+        scope.launch(ioDispatcher) {
+            try {
+                repository.saveContentProgress(
+                    listId = targetListId,
+                    contentType = session.contentType,
+                    contentId = contentId,
+                    episodeId = episodeId,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    forceCompleted = forceCompleted,
+                    updatedAt = updatedAt
+                )
+                println("[LCPlayer Progress VM] Successfully saved progress for list=$targetListId, content=$contentId at pos=$positionMs")
+            } catch (e: Throwable) {
+                println("[LCPlayer Progress VM] Error saving progress in repository: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * Salva o progresso de reprodução local de um Filme VOD em execução no player.
+     * Protege contra eventos de mídia obsoletos de outros filmes.
+     */
+    fun saveMovieProgress(
+        streamId: String,
+        positionMs: Long,
+        durationMs: Long,
+        forceCompleted: Boolean = false
+    ) {
+        val currentState = _uiState.value
+        val listId = currentState.selectedListId ?: currentState.primaryListId ?: return
+        if (streamId.isBlank() || (currentState.selectedVodStreamId != null && streamId != currentState.selectedVodStreamId)) {
+            println("[LCPlayer Progress VM] saveMovieProgress rejected: streamId mismatch or blank (selected=${currentState.selectedVodStreamId})")
+            return
+        }
+        saveSessionProgress(
+            session = PlaybackSessionIdentity(listId, ProgressContentType.VOD, streamId, null),
+            positionMs = positionMs,
+            durationMs = durationMs,
+            forceCompleted = forceCompleted
+        )
+    }
+
+    /**
+     * Salva o progresso de reprodução local de um Episódio de Série em execução no player.
+     * Protege contra eventos de mídia obsoletos de outras séries/episódios.
+     */
+    fun saveEpisodeProgress(
+        seriesId: String,
+        episodeId: String,
+        positionMs: Long,
+        durationMs: Long,
+        forceCompleted: Boolean = false
+    ) {
+        val currentState = _uiState.value
+        val listId = currentState.selectedListId ?: currentState.primaryListId ?: return
+        if (seriesId.isBlank() || episodeId.isBlank()) return
+        if ((currentState.selectedSeriesId != null && seriesId != currentState.selectedSeriesId) ||
+            (currentState.playingEpisode != null && episodeId != currentState.playingEpisode.id)) {
+            println("[LCPlayer Progress VM] saveEpisodeProgress rejected: series/episode mismatch")
+            return
+        }
+        saveSessionProgress(
+            session = PlaybackSessionIdentity(listId, ProgressContentType.SERIES, seriesId, episodeId),
+            positionMs = positionMs,
+            durationMs = durationMs,
+            forceCompleted = forceCompleted
         )
     }
 

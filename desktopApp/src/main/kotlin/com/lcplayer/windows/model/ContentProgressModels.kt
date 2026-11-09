@@ -9,6 +9,18 @@ enum class ProgressContentType {
 }
 
 /**
+ * Identidade imutável da sessão de reprodução em execução no player.
+ */
+data class PlaybackSessionIdentity(
+    val listId: String,
+    val contentType: ProgressContentType,
+    val contentId: String,
+    val episodeId: String? = null
+) {
+    val progressKey: String get() = ContentProgressItem.buildProgressKey(listId, contentType, contentId, episodeId)
+}
+
+/**
  * Modelo de progresso de reprodução local para Filmes VOD e episódios de Séries.
  *
  * NOTA DE SEGURANÇA E PRIVACIDADE:

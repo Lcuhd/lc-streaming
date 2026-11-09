@@ -288,7 +288,13 @@ private fun MainAppContent(
                         onUpdateSearchQuery = { query -> viewModel.updateVodSearchQuery(query) },
                         onRefreshCategoryStreams = { catId, catName -> viewModel.loadVodStreamsForCategory(catId, catName, forceRefresh = true) },
                         onLoadAllVodStreams = { forceRefresh -> viewModel.loadAllVodStreamsForSelectedList(forceRefresh) },
-                        onReturnToLists = onReturnToListsFromHome
+                        onReturnToLists = onReturnToListsFromHome,
+                        onSaveSessionProgress = { session, pos, dur, completed, timestamp ->
+                            viewModel.saveSessionProgress(session, pos, dur, completed, timestamp)
+                        },
+                        onLoadSessionProgress = { session ->
+                            viewModel.getSessionProgress(session)
+                        }
                     )
                 }
                 AppNavSection.SERIES -> {
@@ -308,7 +314,13 @@ private fun MainAppContent(
                         onUpdateSearchQuery = { query -> viewModel.updateSeriesSearchQuery(query) },
                         onRefreshCategorySeries = { catId, catName -> viewModel.loadSeriesForCategory(catId, catName, forceRefresh = true) },
                         onLoadAllSeries = { forceRefresh -> viewModel.loadAllSeriesForSelectedList(forceRefresh) },
-                        onReturnToLists = onReturnToListsFromHome
+                        onReturnToLists = onReturnToListsFromHome,
+                        onSaveSessionProgress = { session, pos, dur, completed, timestamp ->
+                            viewModel.saveSessionProgress(session, pos, dur, completed, timestamp)
+                        },
+                        onLoadSessionProgress = { session ->
+                            viewModel.getSessionProgress(session)
+                        }
                     )
                 }
                 else -> {

@@ -48,6 +48,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import com.lcplayer.windows.model.ContentProgressItem
+import com.lcplayer.windows.model.PlaybackSessionIdentity
+import com.lcplayer.windows.model.ProgressContentType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -164,6 +167,8 @@ fun SeriesCatalogScreen(
     onRefreshCategorySeries: (String, String) -> Unit,
     onLoadAllSeries: (Boolean) -> Unit,
     onReturnToLists: () -> Unit,
+    onSaveSessionProgress: ((session: PlaybackSessionIdentity, positionMs: Long, durationMs: Long, forceCompleted: Boolean, updatedAt: Long) -> Unit)? = null,
+    onLoadSessionProgress: (suspend (session: PlaybackSessionIdentity) -> ContentProgressItem?)? = null,
     modifier: Modifier = Modifier
 ) {
     var showCredentialsModal by remember { mutableStateOf(false) }
@@ -258,6 +263,17 @@ fun SeriesCatalogScreen(
         val activeEpisodeToPlay = uiState.playingEpisode
         if (uiState.isPlayingSeriesEpisode && activeEpisodeToPlay != null) {
             // MODO DE REPRODUÇÃO REAL DE EPISÓDIO DE SÉRIE VIA VLCJ (Etapa 10.3B)
+            val listId = uiState.selectedListId ?: ""
+            val seriesId = uiState.selectedSeriesId ?: ""
+            val episodeSessionIdentity = remember(listId, seriesId, activeEpisodeToPlay.id) {
+                PlaybackSessionIdentity(
+                    listId = listId,
+                    contentType = ProgressContentType.SERIES,
+                    contentId = seriesId,
+                    episodeId = activeEpisodeToPlay.id
+                )
+            }
+
             val episodeTitleStr = "E${activeEpisodeToPlay.episodeNum} • ${activeEpisodeToPlay.title}"
             val episodeCover = activeEpisodeToPlay.image ?: currentSelectedSeriesObj?.cover ?: seriesDetailsObj?.cover
 
@@ -281,11 +297,18 @@ fun SeriesCatalogScreen(
             ComposeVlcVodPlayer(
                 movie = episodeMovieAdapter,
                 details = episodeDetailsAdapter,
+                sessionIdentity = episodeSessionIdentity,
                 isFullscreen = uiState.isFullscreen,
                 onToggleFullscreen = onToggleFullscreen,
                 onBackToDetails = onStopPlayingEpisode,
                 onResolvePlaybackUrl = { epId, ext ->
                     onResolveSeriesPlaybackUrl(epId, ext ?: "mkv")
+                },
+                onSaveSessionProgress = { session, pos, dur, completed, timestamp ->
+                    onSaveSessionProgress?.invoke(session, pos, dur, completed, timestamp)
+                },
+                onLoadSessionProgress = { session ->
+                    onLoadSessionProgress?.invoke(session)
                 },
                 modifier = Modifier.fillMaxSize()
             )

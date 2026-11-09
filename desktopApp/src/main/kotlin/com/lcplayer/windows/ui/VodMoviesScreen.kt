@@ -72,6 +72,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lcplayer.windows.model.ContentProgressItem
+import com.lcplayer.windows.model.PlaybackSessionIdentity
+import com.lcplayer.windows.model.ProgressContentType
 import com.lcplayer.windows.model.VodDetails
 import com.lcplayer.windows.model.VodMovie
 import com.lcplayer.windows.model.XtreamCategorySummary
@@ -159,6 +162,8 @@ fun VodMoviesScreen(
     onRefreshCategoryStreams: (String, String) -> Unit,
     onLoadAllVodStreams: (Boolean) -> Unit,
     onReturnToLists: () -> Unit,
+    onSaveSessionProgress: ((session: PlaybackSessionIdentity, positionMs: Long, durationMs: Long, forceCompleted: Boolean, updatedAt: Long) -> Unit)? = null,
+    onLoadSessionProgress: (suspend (session: PlaybackSessionIdentity) -> ContentProgressItem?)? = null,
     modifier: Modifier = Modifier
 ) {
     var showCredentialsModal by remember { mutableStateOf(false) }
@@ -249,14 +254,30 @@ fun VodMoviesScreen(
             )
     ) {
         if (uiState.isPlayingVodMovie && currentSelectedMovieObj != null) {
-            // MODO DE REPRODUÇÃO REAL VOD VIA VLCJ (Etapa 9.3A)
+            val listId = uiState.selectedListId ?: ""
+            val movieSessionIdentity = remember(listId, currentSelectedMovieObj.streamId) {
+                PlaybackSessionIdentity(
+                    listId = listId,
+                    contentType = ProgressContentType.VOD,
+                    contentId = currentSelectedMovieObj.streamId,
+                    episodeId = null
+                )
+            }
+
             ComposeVlcVodPlayer(
                 movie = currentSelectedMovieObj,
                 details = vodDetailsObj,
+                sessionIdentity = movieSessionIdentity,
                 isFullscreen = uiState.isFullscreen,
                 onToggleFullscreen = onToggleFullscreen,
                 onBackToDetails = onStopPlayingMovie,
                 onResolvePlaybackUrl = onResolveVodPlaybackUrl,
+                onSaveSessionProgress = { session, pos, dur, completed, timestamp ->
+                    onSaveSessionProgress?.invoke(session, pos, dur, completed, timestamp)
+                },
+                onLoadSessionProgress = { session ->
+                    onLoadSessionProgress?.invoke(session) ?: null
+                },
                 modifier = Modifier.fillMaxSize()
             )
         } else {
