@@ -2679,4 +2679,87 @@ class ActivationViewModelTest {
             assertFalse(newState.hasLoadedAllSeriesStreams)
         }
     }
+
+    @Test
+    fun testSelectSeasonAndEpisodeStateManagement() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"category_id": "10", "category_name": "Drama"}]""")
+            )
+            viewModel.openNavSection(AppNavSection.SERIES)
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""[{"series_id": "801", "name": "Breaking Bad", "category_id": "10"}]""")
+            )
+            viewModel.loadSeriesForCategory("10", "Drama")
+
+            val seriesInfoJson = """
+            {
+              "info": {"name": "Breaking Bad"},
+              "seasons": [
+                {"season_number": 1, "name": "Temporada 1"},
+                {"season_number": 2, "name": "Temporada 2"},
+                {"season_number": 3, "name": "Temporada 3"}
+              ],
+              "episodes": {
+                "1": [{"id": "ep101", "episode_num": 1, "title": "Piloto T1"}],
+                "2": [{"id": "ep201", "episode_num": 1, "title": "Piloto T2"}],
+                "3": []
+              }
+            }
+            """.trimIndent()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(seriesInfoJson)
+            )
+
+            viewModel.selectSeriesAndShowDetails("801")
+
+            val state = viewModel.uiState.value
+            val details = state.seriesDetailsMap["801"]
+            assertNotNull(details)
+            assertEquals(3, details.seasons.size)
+
+            // Valida temporada inicial e troca de temporada
+            assertEquals(1, state.selectedSeasonNumMap["801"])
+
+            viewModel.selectSeason("801", 2)
+            assertEquals(2, viewModel.uiState.value.selectedSeasonNumMap["801"])
+
+            // Valida seleção de episódio
+            viewModel.selectEpisode("ep201", "E01 • Piloto T2")
+            assertEquals("ep201", viewModel.uiState.value.selectedEpisodeId)
+
+            // Troca para Temporada 3 (vazia)
+            viewModel.selectSeason("801", 3)
+            assertEquals(3, viewModel.uiState.value.selectedSeasonNumMap["801"])
+            val season3Episodes = viewModel.uiState.value.seriesDetailsMap["801"]?.episodesBySeason?.get(3)
+            assertNotNull(season3Episodes)
+            assertTrue(season3Episodes.isEmpty(), "Temporada 3 deve estar vazia sem episódios")
+        }
+    }
 }

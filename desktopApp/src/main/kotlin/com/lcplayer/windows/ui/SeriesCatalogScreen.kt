@@ -392,6 +392,7 @@ fun SeriesCatalogScreen(
                                 selectedEpisodeId = uiState.selectedEpisodeId,
                                 isLoadingDetails = uiState.isLoadingSeriesDetails,
                                 errorMessage = uiState.seriesDetailsErrorMessage,
+                                isPlayingEpisode = uiState.isPlayingSeriesEpisode,
                                 onBackToCatalog = onCloseDetailsAndReturnToCatalog,
                                 onSelectSeason = { seasonNum ->
                                     uiState.selectedSeriesId?.let { sId ->
@@ -989,6 +990,7 @@ private fun SeriesDetailsFullView(
     selectedEpisodeId: String?,
     isLoadingDetails: Boolean,
     errorMessage: String?,
+    isPlayingEpisode: Boolean = false,
     onBackToCatalog: () -> Unit,
     onSelectSeason: (Int) -> Unit,
     onSelectEpisode: (String, String) -> Unit,
@@ -1214,6 +1216,74 @@ private fun SeriesDetailsFullView(
                                 color = TvTextSecondary,
                                 fontSize = 12.sp,
                                 lineHeight = 18.sp
+                            )
+                        }
+                    }
+
+                    // Botão Destaque Azul "Assistir Série" restrito estritamente à temporada selecionada
+                    val targetEpisodeToPlay = remember(selectedEpisodeId, selectedSeasonNum, episodesForSeason) {
+                        if (episodesForSeason.isEmpty()) {
+                            null
+                        } else {
+                            val matchingSelectedInCurrentSeason = selectedEpisodeId?.let { sId ->
+                                episodesForSeason.firstOrNull { it.id == sId }
+                            }
+                            matchingSelectedInCurrentSeason ?: episodesForSeason.firstOrNull()
+                        }
+                    }
+
+                    val isPlayButtonEnabled = !isLoadingDetails && !isPlayingEpisode && targetEpisodeToPlay != null
+
+                    val buttonLabel = if (targetEpisodeToPlay != null) {
+                        "Assistir S${targetEpisodeToPlay.seasonNum}:E${targetEpisodeToPlay.episodeNum} • ${targetEpisodeToPlay.title}"
+                    } else {
+                        "Assistir Série"
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            if (isPlayButtonEnabled && targetEpisodeToPlay != null) {
+                                onSelectEpisode(targetEpisodeToPlay.id, "E${targetEpisodeToPlay.episodeNum} • ${targetEpisodeToPlay.title}")
+                                onStartPlayingEpisode(targetEpisodeToPlay)
+                            }
+                        },
+                        enabled = isPlayButtonEnabled,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (isPlayButtonEnabled) TvSecondaryBlue else TvSurfaceVariant,
+                            contentColor = if (isPlayButtonEnabled) Color.White else TvTextMuted,
+                            disabledContainerColor = TvSurfaceVariant,
+                            disabledContentColor = TvTextMuted
+                        ),
+                        border = BorderStroke(1.dp, if (isPlayButtonEnabled) TvFocusBorder else TvSurfaceVariant),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.height(44.dp)
+                    ) {
+                        if (isLoadingDetails) {
+                            CircularProgressIndicator(
+                                color = TvTextMuted,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Carregando episódios...",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Assistir Série",
+                                tint = if (isPlayButtonEnabled) Color.White else TvTextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = buttonLabel,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
