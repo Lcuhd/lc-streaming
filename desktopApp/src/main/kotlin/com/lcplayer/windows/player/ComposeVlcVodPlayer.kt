@@ -499,11 +499,12 @@ fun ComposeVlcVodPlayer(
         if (comp != null) {
             val mediaPlayer = comp.mediaPlayer()
             val boundSession = activeSession
+            val targetStreamId = boundSession.episodeId?.takeIf { it.isNotBlank() } ?: boundSession.contentId
 
             val eventListener = object : MediaPlayerEventAdapter() {
                 override fun playing(mediaPlayer: MediaPlayer?) {
                     coroutineScope.launch(Dispatchers.Main) {
-                        if (activeSession == boundSession && movie.streamId == boundSession.contentId) {
+                        if (activeSession == boundSession && movie.streamId == targetStreamId) {
                             isLoading = false
                             errorMessage = null
                             isPlaying = true
@@ -554,7 +555,7 @@ fun ComposeVlcVodPlayer(
 
                 override fun timeChanged(mediaPlayer: MediaPlayer?, newTime: Long) {
                     coroutineScope.launch(Dispatchers.Main) {
-                        if (activeSession == boundSession && movie.streamId == boundSession.contentId && !isUserSeeking) {
+                        if (activeSession == boundSession && movie.streamId == targetStreamId && !isUserSeeking) {
                             val ctrl = resumeController
                             if (ctrl == null || !ctrl.progressLoadCompleted) {
                                 return@launch
@@ -577,7 +578,7 @@ fun ComposeVlcVodPlayer(
 
                 override fun lengthChanged(mediaPlayer: MediaPlayer?, newLength: Long) {
                     coroutineScope.launch(Dispatchers.Main) {
-                        if (activeSession == boundSession && movie.streamId == boundSession.contentId) {
+                        if (activeSession == boundSession && movie.streamId == targetStreamId) {
                             totalDurationMs = newLength
                         }
                     }
@@ -585,7 +586,7 @@ fun ComposeVlcVodPlayer(
 
                 override fun finished(mediaPlayer: MediaPlayer?) {
                     coroutineScope.launch(Dispatchers.Main) {
-                        if (activeSession == boundSession && movie.streamId == boundSession.contentId) {
+                        if (activeSession == boundSession && movie.streamId == targetStreamId) {
                             isPlaying = false
                             progressHandler.onMediaFinished(totalDurationMs)
                         }
@@ -594,7 +595,7 @@ fun ComposeVlcVodPlayer(
 
                 override fun error(mediaPlayer: MediaPlayer?) {
                     coroutineScope.launch(Dispatchers.Main) {
-                        if (activeSession == boundSession && movie.streamId == boundSession.contentId) {
+                        if (activeSession == boundSession && movie.streamId == targetStreamId) {
                             isLoading = false
                             errorMessage = "Não foi possível reproduzir o vídeo do filme."
                             isPlaying = false

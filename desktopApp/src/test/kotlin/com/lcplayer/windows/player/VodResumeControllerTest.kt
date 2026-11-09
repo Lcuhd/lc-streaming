@@ -30,6 +30,32 @@ class VodResumeControllerTest {
     }
 
     @Test
+    fun testSeriesEpisodeSessionIdentityAndStreamIdValidation() {
+        val session = PlaybackSessionIdentity(
+            listId = "list1",
+            contentType = ProgressContentType.SERIES,
+            contentId = "series801",
+            episodeId = "ep101"
+        )
+        val targetStreamId = session.episodeId?.takeIf { it.isNotBlank() } ?: session.contentId
+        assertEquals("ep101", targetStreamId)
+        assertEquals("series801", session.contentId, "Series seriesId must be preserved as contentId in history")
+    }
+
+    @Test
+    fun testVodMovieSessionIdentityAndStreamIdValidation() {
+        val session = PlaybackSessionIdentity(
+            listId = "list1",
+            contentType = ProgressContentType.VOD,
+            contentId = "movie501",
+            episodeId = null
+        )
+        val targetStreamId = session.episodeId?.takeIf { it.isNotBlank() } ?: session.contentId
+        assertEquals("movie501", targetStreamId)
+        assertEquals("movie501", session.contentId)
+    }
+
+    @Test
     fun test4SecondEventBlockedDuringPendingSeek() {
         val fortyMinutesMs = 2400000L
         val item = ContentProgressItem(
@@ -43,7 +69,6 @@ class VodResumeControllerTest {
         )
 
         val controller = VodResumeController(item)
-        // 4 seconds event during pending seek
         val authorizedBeforeSeek = controller.isSaveAuthorized(4000L)
         assertFalse(authorizedBeforeSeek, "Saving 4 seconds during pending seek must be blocked")
 
@@ -67,11 +92,9 @@ class VodResumeControllerTest {
         )
 
         val controller = VodResumeController(item)
-        // Simulate seek timeout/failure
         controller.onTimeoutFallback()
         assertEquals(ResumeState.FAILED_FALLBACK, controller.resumeState)
 
-        // Event at 10 seconds (playback restarted from 0 due to failed seek)
         val authorizedAt10s = controller.isSaveAuthorized(10000L)
         assertFalse(authorizedAt10s, "Failed fallback must NOT authorize saving at 10 seconds, preserving 40-minute checkpoint")
     }
@@ -90,13 +113,11 @@ class VodResumeControllerTest {
         )
 
         val controller = VodResumeController(item)
-        // Seek confirmed at target - 2s (within 5s tolerance)
         val targetSeekTime = fortyMinutesMs - 2000L
         val timeProcessed = controller.onTimeChanged(targetSeekTime)
         assertTrue(timeProcessed)
         assertEquals(ResumeState.CONFIRMED, controller.resumeState)
 
-        // Saving allowed after confirmation
         assertTrue(controller.isSaveAuthorized(targetSeekTime))
     }
 
@@ -107,7 +128,6 @@ class VodResumeControllerTest {
         assertEquals(ResumeState.NO_RESUME, controller.resumeState)
         assertTrue(controller.progressLoadCompleted)
 
-        // Normal saving allowed immediately
         assertTrue(controller.isSaveAuthorized(5000L))
     }
 
@@ -137,17 +157,14 @@ class VodResumeControllerTest {
             }
         )
 
-        // Try pausing or seeking at 4 seconds while pending seek
         progressHandler.onPause(4000L, 6000000L)
         progressHandler.onSeekFinished(4000L, 6000000L)
         progressHandler.onPlayerExit(4000L, 6000000L)
 
         assertTrue(savedRecords.isEmpty(), "All save attempts during pending seek must be blocked")
 
-        // Confirm seek near 40 minutes
         controller.onTimeChanged(fortyMinutesMs - 1000L)
 
-        // Now pause / save should be authorized
         progressHandler.onPause(fortyMinutesMs - 1000L, 6000000L)
         assertEquals(1, savedRecords.size)
         assertEquals(fortyMinutesMs - 1000L, savedRecords[0])
