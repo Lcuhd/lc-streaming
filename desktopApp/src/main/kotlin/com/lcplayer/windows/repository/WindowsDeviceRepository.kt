@@ -76,7 +76,7 @@ sealed class DeviceCheckResult {
  * 5. PREFERÊNCIA DA LISTA PRINCIPAL:
  *    - Persiste somente o ID estável (String) da lista principal no disco. NUNCA armazena credenciais Xtream na preferência.
  */
-class WindowsDeviceRepository(
+open class WindowsDeviceRepository(
     private val identityStorage: WindowsIdentityStorage = WindowsIdentityStorage(),
     private val apiClient: WindowsLcAdminApiClient = WindowsLcAdminApiClient(),
     private val progressStorage: WindowsContentProgressStorage = WindowsContentProgressStorage(),
@@ -105,7 +105,7 @@ class WindowsDeviceRepository(
      * 2. Se e SOMENTE se o status retornado for ACTIVE, consulta /api/public/device-lists.
      * 3. Atualiza os status locais no disco e o cache seguro em memória.
      */
-    suspend fun checkDeviceStatusAndListsOnline(): DeviceCheckResult = withContext(ioDispatcher) {
+    open suspend fun checkDeviceStatusAndListsOnline(): DeviceCheckResult = withContext(ioDispatcher) {
         val creds = identityStorage.getOrInitializeCredentials()
 
         val statusResponse = apiClient.checkDeviceStatus(creds.deviceId, creds.key)
@@ -878,7 +878,7 @@ class WindowsDeviceRepository(
     /**
      * Retorna a lista de itens de progresso para a lista informada.
      */
-    suspend fun getContentProgressForList(listId: String): List<ContentProgressItem> = withContext(ioDispatcher) {
+    open suspend fun getContentProgressForList(listId: String): List<ContentProgressItem> = withContext(ioDispatcher) {
         if (listId.isBlank()) return@withContext emptyList()
         try {
             progressStorage.getProgressForList(listId)

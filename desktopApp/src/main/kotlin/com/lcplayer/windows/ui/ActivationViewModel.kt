@@ -4,6 +4,7 @@ import com.lcplayer.windows.identity.IdentityCorruptedException
 import com.lcplayer.windows.identity.IdentityStorageException
 import com.lcplayer.windows.model.ActivationStatus
 import com.lcplayer.windows.model.ContentProgressItem
+import com.lcplayer.windows.model.ContinueWatchingItem
 import com.lcplayer.windows.model.DeviceCredentials
 import com.lcplayer.windows.model.DeviceListSummary
 import com.lcplayer.windows.model.EpisodeItem
@@ -32,6 +33,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -116,10 +118,15 @@ data class ActivationUiState(
     val playingEpisode: EpisodeItem? = null,
     // --- Estado de Tela Cheia Real (Etapa 7.2C) ---
     val isFullscreen: Boolean = false,
+    // --- Seção Continuar Assistindo na Home (Sub-Etapa 4.1) ---
+    val continueWatchingList: List<ContinueWatchingItem> = emptyList(),
     // -----------------------------------------------------------------
     val isLoadingLocal: Boolean = false,
     val isCheckingOnline: Boolean = false,
     val isOnlineConfirmed: Boolean = false,
+    val isRefreshInProgress: Boolean = false,
+    val refreshNoticeMessage: String? = null,
+    val refreshNoticeId: Long = 0L,
     val storageErrorMessage: String? = null,
     val networkErrorMessage: String? = null,
     val listErrorMessage: String? = null
@@ -181,7 +188,10 @@ class ActivationViewModel(
         return counter.incrementAndGet()
     }
 
+    private val continueWatchingRequestId = AtomicLong(0L)
+
     private fun invalidateAllStreamsRequests() {
+        continueWatchingRequestId.incrementAndGet()
         liveStreamsRequestIdMap.values.forEach { it.incrementAndGet() }
         allLiveStreamsRequestId.incrementAndGet()
         vodStreamsRequestIdMap.values.forEach { it.incrementAndGet() }
@@ -229,9 +239,110 @@ class ActivationViewModel(
     }
 
     fun checkStatusOnline() {
-        scope.launch(ioDispatcher) {
-            checkStatusOnlineInternal()
+        triggerRefreshWithNotice()
+    }
+
+    /**
+     * Executa a verificação e atualização do dispositivo e das listas no LC Admin,
+     * gerenciando explicitamente a mensagem de feedback no estado da UI.
+     * Retorna true se a consulta do dispositivo terminou com sucesso online, ou false em caso de erro.
+     */
+    suspend fun refreshListsWithNotice(): Boolean {
+        val currentState = _uiState.value
+        if (currentState.isCheckingOnline || currentState.isRefreshInProgress) {
+            return false // Bloqueia cliques duplicados/repetidos imediatamente
         }
+
+        val noticeId = System.nanoTime()
+
+        _uiState.value = currentState.copy(
+            isRefreshInProgress = true,
+            isCheckingOnline = true,
+            refreshNoticeMessage = "Atualizando informações...",
+            refreshNoticeId = noticeId
+        )
+
+        val isSuccess = checkStatusOnlineInternal()
+
+        if (_uiState.value.refreshNoticeId == noticeId) {
+            val finalMessage = if (isSuccess) {
+                "Informações atualizadas com sucesso!"
+            } else {
+                "Não foi possível atualizar. Tente novamente."
+            }
+
+            _uiState.value = _uiState.value.copy(
+                isRefreshInProgress = false,
+                isCheckingOnline = false,
+                refreshNoticeMessage = finalMessage
+            )
+
+            scope.launch {
+                delay(4000)
+                if (_uiState.value.refreshNoticeId == noticeId && _uiState.value.refreshNoticeMessage == finalMessage) {
+                    _uiState.value = _uiState.value.copy(refreshNoticeMessage = null)
+                }
+            }
+        } else {
+            _uiState.value = _uiState.value.copy(
+                isRefreshInProgress = false,
+                isCheckingOnline = false
+            )
+        }
+
+        return isSuccess
+    }
+
+    /**
+     * Dispara a verificação online com feedback no estado do ViewModel.
+     * Trava o estado de refresh de forma síncrona na thread chamadora antes da chamada I/O.
+     */
+    fun triggerRefreshWithNotice(): Boolean {
+        val currentState = _uiState.value
+        if (currentState.isCheckingOnline || currentState.isRefreshInProgress) {
+            return false // Bloqueia cliques duplicados/repetidos síncronos no ato
+        }
+
+        val noticeId = System.nanoTime()
+
+        _uiState.value = currentState.copy(
+            isRefreshInProgress = true,
+            isCheckingOnline = true,
+            refreshNoticeMessage = "Atualizando informações...",
+            refreshNoticeId = noticeId
+        )
+
+        scope.launch(ioDispatcher) {
+            val isSuccess = checkStatusOnlineInternal()
+
+            if (_uiState.value.refreshNoticeId == noticeId) {
+                val finalMessage = if (isSuccess) {
+                    "Informações atualizadas com sucesso!"
+                } else {
+                    "Não foi possível atualizar. Tente novamente."
+                }
+
+                _uiState.value = _uiState.value.copy(
+                    isRefreshInProgress = false,
+                    isCheckingOnline = false,
+                    refreshNoticeMessage = finalMessage
+                )
+
+                scope.launch {
+                    delay(4000)
+                    if (_uiState.value.refreshNoticeId == noticeId && _uiState.value.refreshNoticeMessage == finalMessage) {
+                        _uiState.value = _uiState.value.copy(refreshNoticeMessage = null)
+                    }
+                }
+            } else {
+                _uiState.value = _uiState.value.copy(
+                    isRefreshInProgress = false,
+                    isCheckingOnline = false
+                )
+            }
+        }
+
+        return true
     }
 
     /**
@@ -261,6 +372,7 @@ class ActivationViewModel(
         )
 
         if (section == AppNavSection.HOME) {
+            refreshContinueWatchingList()
             if (!_uiState.value.hasLoadedAllVodStreams && !_uiState.value.isLoadingAllVodStreams) {
                 loadAllVodStreamsForSelectedList(forceRefresh = false)
             }
@@ -876,6 +988,7 @@ class ActivationViewModel(
                         isLoadingAllVodStreams = false,
                         allVodStreamsErrorMessage = null
                     )
+                    refreshContinueWatchingList()
                 }
                 is VodStreamsResult.AuthError -> {
                     _uiState.value = _uiState.value.copy(
@@ -1086,8 +1199,108 @@ class ActivationViewModel(
                     updatedAt = updatedAt
                 )
                 println("[LCPlayer Progress VM] Successfully saved progress for list=$targetListId, content=$contentId at pos=$positionMs")
+                refreshContinueWatchingList()
             } catch (e: Throwable) {
                 println("[LCPlayer Progress VM] Error saving progress in repository: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * Processa e filtra os registros de progresso local para montar a lista da seção
+     * "Continuar assistindo" na Home.
+     *
+     * Regras estritas:
+     * 1. Isolamento por lista: Apenas registros de `activeListId`.
+     * 2. Exclusão de concluídos: Ignora itens com `completed == true` ou `positionMs >= 92% durationMs`.
+     * 3. Ordenação: Ordenado por `updatedAt DESC` (mais recente primeiro).
+     * 4. Agrupamento de Séries: Agrupa por `contentId` (Série), mantendo apenas o episódio em andamento mais recente.
+     * 5. Associação com catálogos em memória: Associa capas e títulos dos catálogos em memória sem realizar chamadas de rede adicionais.
+     */
+    internal fun processContinueWatchingItems(
+        activeListId: String,
+        rawProgressList: List<ContentProgressItem>,
+        currentState: ActivationUiState = _uiState.value
+    ): List<ContinueWatchingItem> {
+        if (activeListId.isBlank() || rawProgressList.isEmpty()) return emptyList()
+
+        val validInProgress = rawProgressList.filter { item ->
+            item.listId == activeListId &&
+                item.positionMs > 0L &&
+                item.durationMs > 0L &&
+                !item.completed &&
+                !ContentProgressItem.isCompleted(item.positionMs, item.durationMs)
+        }
+
+        if (validInProgress.isEmpty()) return emptyList()
+
+        val groupedByContent = validInProgress.groupBy { "${it.contentType.name}:${it.contentId}" }
+            .mapValues { (_, items) -> items.maxByOrNull { it.updatedAt }!! }
+            .values
+
+        val sortedItems = groupedByContent.sortedByDescending { it.updatedAt }
+            .take(12)
+
+        val vodCatalog = if (currentState.allVodStreams.isNotEmpty()) {
+            currentState.allVodStreams.associateBy { it.streamId }
+        } else {
+            currentState.vodStreamsMap.values.flatten().associateBy { it.streamId }
+        }
+
+        val seriesCatalog = if (currentState.allSeriesStreams.isNotEmpty()) {
+            currentState.allSeriesStreams.associateBy { it.seriesId }
+        } else {
+            currentState.seriesStreamsMap.values.flatten().associateBy { it.seriesId }
+        }
+
+        return sortedItems.map { progressItem ->
+            when (progressItem.contentType) {
+                ProgressContentType.VOD -> {
+                    val vodMovie = vodCatalog[progressItem.contentId]
+                    ContinueWatchingItem(
+                        progressItem = progressItem,
+                        title = vodMovie?.name ?: "Filme #${progressItem.contentId}",
+                        coverUrl = vodMovie?.streamIcon,
+                        rating = vodMovie?.rating,
+                        containerExtension = vodMovie?.containerExtension ?: "mp4"
+                    )
+                }
+                ProgressContentType.SERIES -> {
+                    val series = seriesCatalog[progressItem.contentId]
+                    ContinueWatchingItem(
+                        progressItem = progressItem,
+                        title = series?.name ?: "Série #${progressItem.contentId}",
+                        coverUrl = series?.cover,
+                        rating = series?.rating,
+                        containerExtension = "mkv"
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Atualiza a lista da seção "Continuar assistindo" no estado da UI para a lista ativa,
+     * garantindo proteção contra condições de corrida entre requisições paralelas.
+     */
+    fun refreshContinueWatchingList() {
+        val targetListId = _uiState.value.selectedListId ?: return
+        val requestId = continueWatchingRequestId.incrementAndGet()
+
+        scope.launch(ioDispatcher) {
+            val rawList = repository.getContentProgressForList(targetListId)
+
+            val latestState = _uiState.value
+            val isRequestCurrent = requestId == continueWatchingRequestId.get()
+
+            if (!isRequestCurrent || latestState.selectedListId != targetListId) {
+                return@launch
+            }
+
+            val processed = processContinueWatchingItems(targetListId, rawList, latestState)
+
+            if (requestId == continueWatchingRequestId.get() && _uiState.value.selectedListId == targetListId) {
+                _uiState.value = _uiState.value.copy(continueWatchingList = processed)
             }
         }
     }
@@ -1426,6 +1639,7 @@ class ActivationViewModel(
                         isLoadingAllSeriesStreams = false,
                         allSeriesStreamsErrorMessage = null
                     )
+                    refreshContinueWatchingList()
                 }
                 is SeriesStreamsResult.AuthError -> {
                     _uiState.value = _uiState.value.copy(
@@ -1807,6 +2021,7 @@ class ActivationViewModel(
                 selectedListId = listId,
                 isHomeActive = true,
                 currentNavSection = AppNavSection.HOME,
+                continueWatchingList = if (isNewList) emptyList() else _uiState.value.continueWatchingList,
                 liveCategories = if (isNewList) emptyList() else _uiState.value.liveCategories,
                 selectedLiveCategoryId = if (isNewList) null else _uiState.value.selectedLiveCategoryId,
                 liveCategoriesErrorMessage = if (isNewList) null else _uiState.value.liveCategoriesErrorMessage,
@@ -1861,6 +2076,7 @@ class ActivationViewModel(
                 playingEpisode = if (isNewList) null else _uiState.value.playingEpisode,
                 isFullscreen = false
             )
+            refreshContinueWatchingList()
         }
     }
 
@@ -1931,9 +2147,8 @@ class ActivationViewModel(
         )
     }
 
-    private suspend fun checkStatusOnlineInternal() {
-        if (_uiState.value.isCheckingOnline) return // Proteção contra requisições concorrentes ou duplicadas
-        if (_uiState.value.credentials == null) return
+    private suspend fun checkStatusOnlineInternal(): Boolean {
+        if (_uiState.value.credentials == null) return false
 
         _uiState.value = _uiState.value.copy(
             isCheckingOnline = true,
@@ -1946,7 +2161,7 @@ class ActivationViewModel(
         val updatedSummaries = repository.getListSummaries()
         val savedPrimaryId = repository.getPrimaryListId()
 
-        when (checkResult) {
+        return when (checkResult) {
             is DeviceCheckResult.Success -> {
                 val validPrimaryId = if (savedPrimaryId != null && updatedSummaries.any { it.id == savedPrimaryId }) {
                     savedPrimaryId
@@ -2059,6 +2274,7 @@ class ActivationViewModel(
                     listErrorMessage = checkResult.listErrorMessage,
                     isFullscreen = if (listChangedOrRemoved) false else _uiState.value.isFullscreen
                 )
+                true
             }
             is DeviceCheckResult.Error -> {
                 liveCategoriesRequestId.incrementAndGet()
@@ -2126,6 +2342,7 @@ class ActivationViewModel(
                     listErrorMessage = null,
                     isFullscreen = false
                 )
+                false
             }
         }
     }

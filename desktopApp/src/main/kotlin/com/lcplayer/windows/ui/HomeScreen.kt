@@ -2,6 +2,10 @@ package com.lcplayer.windows.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,10 +36,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -66,9 +72,12 @@ import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lcplayer.windows.model.ContinueWatchingItem
+import com.lcplayer.windows.model.ProgressContentType
 import com.lcplayer.windows.model.SeriesItem
 import com.lcplayer.windows.model.VodMovie
 import com.lcplayer.windows.ui.theme.TvBackground
@@ -211,18 +220,12 @@ fun HomeScreen(
 
     val activeListSummary = uiState.listSummaries.firstOrNull { it.id == uiState.selectedListId }
     val mainScrollState = rememberScrollState()
+    val coroutineScope = rememberCoroutineScope()
 
     // Solicita o carregamento sob demanda dos catálogos gerais de Filmes e Séries em segundo plano
     LaunchedEffect(uiState.selectedListId, uiState.isOnlineConfirmed) {
         if (uiState.selectedListId != null && uiState.isOnlineConfirmed) {
             onLoadHomeData()
-        }
-    }
-
-    LaunchedEffect(infoNoticeMessage) {
-        if (infoNoticeMessage != null) {
-            delay(3000)
-            infoNoticeMessage = null
         }
     }
 
@@ -308,7 +311,7 @@ fun HomeScreen(
             // Menu Lateral Expansível da TV (Layout Widescreen Adaptado)
             TvSideNavRail(
                 selectedItem = selectedNavItem,
-                isRefreshing = uiState.isCheckingOnline,
+                isRefreshing = uiState.isCheckingOnline || uiState.isRefreshInProgress,
                 onSelectItem = { item ->
                     when (item) {
                         TvSideNavItem.HOME -> {
@@ -324,7 +327,7 @@ fun HomeScreen(
                             onOpenNavSection(AppNavSection.SERIES)
                         }
                         TvSideNavItem.REFRESH -> {
-                            if (!uiState.isCheckingOnline) {
+                            if (!uiState.isCheckingOnline && !uiState.isRefreshInProgress) {
                                 onRefreshLists()
                             }
                         }
@@ -352,35 +355,11 @@ fun HomeScreen(
                     onShowDeviceCredentials = { showCredentialsModal = true }
                 )
 
-                // Mensagem Informativa Temporária
-                AnimatedVisibility(visible = infoNoticeMessage != null) {
-                    val msg = infoNoticeMessage ?: ""
-                    Surface(
-                        color = TvSurfaceVariant,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, TvSecondaryBlue.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = null,
-                                tint = TvSecondaryBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = msg,
-                                color = TvTextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
+                // SEÇÃO 0: CONTINUAR ASSISTINDO (EXIBIDO SOMENTE SE HOUVER ITENS EM ANDAMENTO)
+                if (uiState.continueWatchingList.isNotEmpty()) {
+                    ContinueWatchingSection(
+                        continueWatchingList = uiState.continueWatchingList
+                    )
                 }
 
                 // SEÇÃO 1: RECÉM ADICIONADOS (FILMES E SÉRIES MESCLADOS POR DATA REAL)
@@ -431,7 +410,6 @@ fun HomeScreen(
 
                     if (recentlyAddedList.isNotEmpty()) {
                         val lazyListState = rememberLazyListState()
-                        val coroutineScope = rememberCoroutineScope()
 
                         val canScrollLeft = lazyListState.canScrollBackward
                         val canScrollRight = lazyListState.canScrollForward
@@ -545,6 +523,56 @@ fun HomeScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Notificação Flutuante Discreta no Topo Central (Camada de Sobreposição na Root Box)
+        val activeNoticeMessage = uiState.refreshNoticeMessage ?: infoNoticeMessage
+        AnimatedVisibility(
+            visible = activeNoticeMessage != null,
+            enter = fadeIn() + slideInVertically { -it },
+            exit = fadeOut() + slideOutVertically { -it },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 16.dp)
+        ) {
+            val msg = activeNoticeMessage ?: ""
+            val isErrorMsg = msg.startsWith("Não foi possível")
+            val borderColor = if (isErrorMsg) Color(0xFFFF5252).copy(alpha = 0.6f) else TvSecondaryBlue.copy(alpha = 0.6f)
+            val iconTint = if (isErrorMsg) Color(0xFFFF5252) else TvSecondaryBlue
+
+            Surface(
+                color = Color(0xFA0B1220),
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, borderColor),
+                shadowElevation = 10.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (msg == "Atualizando informações...") {
+                        CircularProgressIndicator(
+                            color = TvSecondaryBlue,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isErrorMsg) Icons.Default.Info else Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = msg,
+                        color = TvTextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
@@ -965,5 +993,296 @@ internal fun CompactCategoriesHeaderBar(
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium
         )
+    }
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun ContinueWatchingSection(
+    continueWatchingList: List<ContinueWatchingItem>,
+    modifier: Modifier = Modifier
+) {
+    if (continueWatchingList.isEmpty()) return
+
+    val lazyListState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+
+    val canScrollLeft = lazyListState.canScrollBackward
+    val canScrollRight = lazyListState.canScrollForward
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.PlayCircle,
+                    contentDescription = "Continuar assistindo",
+                    tint = TvSecondaryBlue,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Continuar assistindo",
+                    color = TvTextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Text(
+                text = "${continueWatchingList.size} ${if (continueWatchingList.size == 1) "conteúdo em andamento" else "conteúdos em andamento"}",
+                color = TvTextSecondary,
+                fontSize = 11.sp
+            )
+        }
+
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            LazyRow(
+                state = lazyListState,
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onPointerEvent(PointerEventType.Scroll) { event ->
+                        val changes = event.changes.firstOrNull()
+                        if (changes != null) {
+                            val scrollDelta = changes.scrollDelta
+                            val deltaY = scrollDelta.y
+                            val deltaX = scrollDelta.x
+                            val amount = if (deltaX != 0f) deltaX else deltaY
+                            val canScrollHorizontally = if (amount > 0f) lazyListState.canScrollForward else lazyListState.canScrollBackward
+                            if (amount != 0f && canScrollHorizontally) {
+                                changes.consume()
+                                coroutineScope.launch {
+                                    lazyListState.scrollBy(amount * 120f)
+                                }
+                            }
+                        }
+                    }
+            ) {
+                items(
+                    items = continueWatchingList,
+                    key = { it.progressItem.progressKey }
+                ) { item ->
+                    ContinueWatchingCard(item = item)
+                }
+            }
+
+            // Seta Esquerda Discreta para Navegação com Mouse
+            if (canScrollLeft) {
+                IconButton(
+                    onClick = {
+                        coroutineScope.launch {
+                            val targetIndex = (lazyListState.firstVisibleItemIndex - 3).coerceAtLeast(0)
+                            lazyListState.animateScrollToItem(targetIndex)
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .size(36.dp)
+                        .background(Color.Black.copy(alpha = 0.75f), CircleShape)
+                        .border(1.dp, TvSecondaryBlue, CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Rolar para Esquerda",
+                        tint = TvSecondaryBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // Seta Direita Discreta para Navegação com Mouse
+            if (canScrollRight) {
+                IconButton(
+                    onClick = {
+                        coroutineScope.launch {
+                            val targetIndex = (lazyListState.firstVisibleItemIndex + 3).coerceAtMost(continueWatchingList.size - 1)
+                            lazyListState.animateScrollToItem(targetIndex)
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(36.dp)
+                        .background(Color.Black.copy(alpha = 0.75f), CircleShape)
+                        .border(1.dp, TvSecondaryBlue, CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Rolar para Direita",
+                        tint = TvSecondaryBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueWatchingCard(
+    item: ContinueWatchingItem
+) {
+    val coverBitmap = rememberAsyncHomeCover(item.coverUrl)
+
+    val remainingMinutes = (item.remainingTimeMs / 60_000L).coerceAtLeast(1L)
+    val contentTypeLabel = if (item.progressItem.contentType == ProgressContentType.VOD) "Filme" else "Série"
+
+    Surface(
+        modifier = Modifier
+            .width(170.dp)
+            .height(270.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = TvCardBackground,
+        border = BorderStroke(1.dp, TvSurfaceVariant),
+        shadowElevation = 2.dp
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Capa do Conteúdo com Indicador do Tipo
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(190.dp)
+                    .background(TvSurface)
+            ) {
+                if (coverBitmap != null) {
+                    Image(
+                        bitmap = coverBitmap,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(TvSurface, TvSurfaceVariant)
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (item.progressItem.contentType == ProgressContentType.VOD) Icons.Default.Movie else Icons.Default.VideoLibrary,
+                                contentDescription = null,
+                                tint = TvTextMuted,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = item.title,
+                                color = TvTextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Gradient escuro na base da imagem para leitura da barra de progresso
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color(0xCC060A12))
+                            )
+                        )
+                )
+
+                // Badge Discreto de Tipo (Filme / Série) no canto superior esquerdo
+                Surface(
+                    color = Color(0xCC0A111F),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = contentTypeLabel,
+                        color = TvSecondaryBlue,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+
+                // Barra de Progresso Azul na base da imagem da capa
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(Color(0x66141F36))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(fraction = item.progressPercent)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(TvPrimaryBlue, TvSecondaryBlue)
+                                )
+                            )
+                    )
+                }
+            }
+
+            // Informações do Conteúdo (Título e Tempo Restante)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = item.title,
+                    color = TvTextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Faltam $remainingMinutes min",
+                        color = TvTextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+
+                    Text(
+                        text = "${(item.progressPercent * 100).toInt()}%",
+                        color = TvSecondaryBlue,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
     }
 }

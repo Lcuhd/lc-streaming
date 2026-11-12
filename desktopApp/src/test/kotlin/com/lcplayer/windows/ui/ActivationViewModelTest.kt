@@ -1,8 +1,10 @@
 package com.lcplayer.windows.ui
 
+import com.lcplayer.windows.identity.WindowsContentProgressStorage
 import com.lcplayer.windows.identity.WindowsIdentityStorage
 import com.lcplayer.windows.model.ActivationStatus
 import com.lcplayer.windows.model.EpisodeItem
+import com.lcplayer.windows.model.ProgressContentType
 import com.lcplayer.windows.network.WindowsLcAdminApiClient
 import com.lcplayer.windows.repository.WindowsDeviceRepository
 import kotlinx.coroutines.CoroutineScope
@@ -1819,7 +1821,7 @@ class ActivationViewModelTest {
                 viewModel.openNavSection(AppNavSection.LIVE_TV)
 
                 // Aguarda a entrega da resposta antiga atrasada
-                delay(400)
+                delay(600)
 
                 val state = viewModel.uiState.value
                 assertEquals(AppNavSection.LIVE_TV, state.currentNavSection)
@@ -2760,6 +2762,762 @@ class ActivationViewModelTest {
             val season3Episodes = viewModel.uiState.value.seriesDetailsMap["801"]?.episodesBySeason?.get(3)
             assertNotNull(season3Episodes)
             assertTrue(season3Episodes.isEmpty(), "Temporada 3 deve estar vazia sem episódios")
+        }
+    }
+
+    @Test
+    fun testContinueWatchingListIsolationByListId() {
+        runBlocking {
+            val testTempDir = createTempDir()
+            try {
+                val testStorage = WindowsContentProgressStorage(testTempDir)
+                val testRepo = WindowsDeviceRepository(identityStorage, apiClient, testStorage, ioDispatcher = Dispatchers.Unconfined)
+
+                testRepo.saveContentProgress(
+                    listId = "101",
+                    contentType = ProgressContentType.VOD,
+                    contentId = "m1",
+                    positionMs = 10_000,
+                    durationMs = 100_000
+                )
+                testRepo.saveContentProgress(
+                    listId = "102",
+                    contentType = ProgressContentType.VOD,
+                    contentId = "m2",
+                    positionMs = 10_000,
+                    durationMs = 100_000
+                )
+
+                val testScope = CoroutineScope(Dispatchers.Unconfined)
+                val viewModel = ActivationViewModel(testRepo, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+
+                val rawList101 = testRepo.getContentProgressForList("101")
+                val items101 = viewModel.processContinueWatchingItems("101", rawList101)
+
+                assertEquals(1, items101.size)
+                assertEquals("m1", items101[0].progressItem.contentId)
+                assertEquals("101", items101[0].progressItem.listId)
+
+                val rawList102 = testRepo.getContentProgressForList("102")
+                val items102 = viewModel.processContinueWatchingItems("102", rawList102)
+
+                assertEquals(1, items102.size)
+                assertEquals("m2", items102[0].progressItem.contentId)
+                assertEquals("102", items102[0].progressItem.listId)
+            } finally {
+                testTempDir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun testContinueWatchingExcludesCompletedItemsBy92PercentRule() {
+        runBlocking {
+            val testTempDir = createTempDir()
+            try {
+                val testStorage = WindowsContentProgressStorage(testTempDir)
+                val testRepo = WindowsDeviceRepository(identityStorage, apiClient, testStorage, ioDispatcher = Dispatchers.Unconfined)
+
+                // m1: 10% (Em andamento)
+                testRepo.saveContentProgress(
+                    listId = "101",
+                    contentType = ProgressContentType.VOD,
+                    contentId = "m1",
+                    positionMs = 10_000,
+                    durationMs = 100_000
+                )
+                // m2: 93% (Concluído pela regra de 92%)
+                testRepo.saveContentProgress(
+                    listId = "101",
+                    contentType = ProgressContentType.VOD,
+                    contentId = "m2",
+                    positionMs = 93_000,
+                    durationMs = 100_000
+                )
+                // m3: Marcado explicitamente como concluído
+                testRepo.saveContentProgress(
+                    listId = "101",
+                    contentType = ProgressContentType.VOD,
+                    contentId = "m3",
+                    positionMs = 50_000,
+                    durationMs = 100_000,
+                    forceCompleted = true
+                )
+
+                val testScope = CoroutineScope(Dispatchers.Unconfined)
+                val viewModel = ActivationViewModel(testRepo, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+
+                val rawList = testRepo.getContentProgressForList("101")
+                val items = viewModel.processContinueWatchingItems("101", rawList)
+
+                assertEquals(1, items.size, "Deve manter apenas o filme em andamento m1")
+                assertEquals("m1", items[0].progressItem.contentId)
+            } finally {
+                testTempDir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun testContinueWatchingOrdersByUpdatedAtDescending() {
+        runBlocking {
+            val testTempDir = createTempDir()
+            try {
+                val testStorage = WindowsContentProgressStorage(testTempDir)
+                val testRepo = WindowsDeviceRepository(identityStorage, apiClient, testStorage, ioDispatcher = Dispatchers.Unconfined)
+
+                testRepo.saveContentProgress(
+                    listId = "101",
+                    contentType = ProgressContentType.VOD,
+                    contentId = "m1",
+                    positionMs = 10_000,
+                    durationMs = 100_000,
+                    updatedAt = 1000L
+                )
+                testRepo.saveContentProgress(
+                    listId = "101",
+                    contentType = ProgressContentType.VOD,
+                    contentId = "m2",
+                    positionMs = 10_000,
+                    durationMs = 100_000,
+                    updatedAt = 3000L
+                )
+                testRepo.saveContentProgress(
+                    listId = "101",
+                    contentType = ProgressContentType.VOD,
+                    contentId = "m3",
+                    positionMs = 10_000,
+                    durationMs = 100_000,
+                    updatedAt = 2000L
+                )
+
+                val testScope = CoroutineScope(Dispatchers.Unconfined)
+                val viewModel = ActivationViewModel(testRepo, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+
+                val rawList = testRepo.getContentProgressForList("101")
+                val items = viewModel.processContinueWatchingItems("101", rawList)
+
+                assertEquals(3, items.size)
+                assertEquals("m2", items[0].progressItem.contentId, "O mais recente m2 (3000) deve aparecer primeiro")
+                assertEquals("m3", items[1].progressItem.contentId, "O intermediário m3 (2000) deve aparecer em segundo")
+                assertEquals("m1", items[2].progressItem.contentId, "O mais antigo m1 (1000) deve aparecer por último")
+            } finally {
+                testTempDir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun testContinueWatchingSeriesGroupingKeepsMostRecentEpisode() {
+        runBlocking {
+            val testTempDir = createTempDir()
+            try {
+                val testStorage = WindowsContentProgressStorage(testTempDir)
+                val testRepo = WindowsDeviceRepository(identityStorage, apiClient, testStorage, ioDispatcher = Dispatchers.Unconfined)
+
+                // Série 801 - Episódio ep1 assistido em t=1000
+                testRepo.saveContentProgress(
+                    listId = "101",
+                    contentType = ProgressContentType.SERIES,
+                    contentId = "801",
+                    episodeId = "ep1",
+                    positionMs = 10_000,
+                    durationMs = 100_000,
+                    updatedAt = 1000L
+                )
+                // Série 801 - Episódio ep2 assistido em t=5000 (mais recente)
+                testRepo.saveContentProgress(
+                    listId = "101",
+                    contentType = ProgressContentType.SERIES,
+                    contentId = "801",
+                    episodeId = "ep2",
+                    positionMs = 20_000,
+                    durationMs = 100_000,
+                    updatedAt = 5000L
+                )
+
+                val testScope = CoroutineScope(Dispatchers.Unconfined)
+                val viewModel = ActivationViewModel(testRepo, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+
+                val rawList = testRepo.getContentProgressForList("101")
+                val items = viewModel.processContinueWatchingItems("101", rawList)
+
+                assertEquals(1, items.size, "Deve manter apenas 1 entrada para a Série 801")
+                assertEquals("801", items[0].progressItem.contentId)
+                assertEquals("ep2", items[0].progressItem.episodeId, "Deve manter o episódio ep2 com updatedAt mais recente")
+            } finally {
+                testTempDir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun testContinueWatchingFallbackWhenMissingInCatalog() {
+        runBlocking {
+            val testTempDir = createTempDir()
+            try {
+                val testStorage = WindowsContentProgressStorage(testTempDir)
+                val testRepo = WindowsDeviceRepository(identityStorage, apiClient, testStorage, ioDispatcher = Dispatchers.Unconfined)
+
+                testRepo.saveContentProgress(
+                    listId = "101",
+                    contentType = ProgressContentType.VOD,
+                    contentId = "999",
+                    positionMs = 10_000,
+                    durationMs = 100_000
+                )
+
+                val testScope = CoroutineScope(Dispatchers.Unconfined)
+                val viewModel = ActivationViewModel(testRepo, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+
+                val rawList = testRepo.getContentProgressForList("101")
+                val items = viewModel.processContinueWatchingItems("101", rawList)
+
+                assertEquals(1, items.size)
+                assertEquals("Filme #999", items[0].title, "Deve usar título fallback gracioso quando o filme não estiver no catálogo em memória")
+                assertNull(items[0].coverUrl, "Capa deve ser nula no fallback")
+            } finally {
+                testTempDir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun testQuickListSwitchingClearsContinueWatchingAndDiscardsStaleResponses() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            val testTempDir = createTempDir()
+            try {
+                val testStorage = WindowsContentProgressStorage(testTempDir)
+                val testRepo = WindowsDeviceRepository(identityStorage, apiClient, testStorage, ioDispatcher = Dispatchers.Unconfined)
+
+                testRepo.saveContentProgress(
+                    listId = "101",
+                    contentType = ProgressContentType.VOD,
+                    contentId = "m1",
+                    positionMs = 10_000,
+                    durationMs = 100_000
+                )
+                testRepo.saveContentProgress(
+                    listId = "102",
+                    contentType = ProgressContentType.VOD,
+                    contentId = "m2",
+                    positionMs = 10_000,
+                    durationMs = 100_000
+                )
+
+                mockWebServer.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"status": "active"}""")
+                )
+                mockWebServer.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr1", "password": "pwd1", "status": "active"}, {"id": "102", "title": "Lista 2", "dns": "$serverUrl", "username": "usr2", "password": "pwd2", "status": "active"}]}""")
+                )
+
+                val testScope = CoroutineScope(Dispatchers.Unconfined)
+                val viewModel = ActivationViewModel(testRepo, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+                viewModel.initialize()
+
+                viewModel.selectListAndOpenHome("101")
+                assertEquals("101", viewModel.uiState.value.selectedListId)
+
+                // Troca rápida para a Lista 102
+                viewModel.selectListAndOpenHome("102")
+
+                val stateAfterSwitch = viewModel.uiState.value
+                assertEquals("102", stateAfterSwitch.selectedListId)
+
+                assertTrue(
+                    stateAfterSwitch.continueWatchingList.isEmpty() || stateAfterSwitch.continueWatchingList.all { it.progressItem.listId == "102" },
+                    "Troca de lista deve limpar a lista de continuar assistindo da lista anterior imediatamente"
+                )
+            } finally {
+                testTempDir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun testCatalogMetadataUpdateRefreshesContinueWatchingTitles() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            val testTempDir = createTempDir()
+            try {
+                val testStorage = WindowsContentProgressStorage(testTempDir)
+                val testRepo = WindowsDeviceRepository(identityStorage, apiClient, testStorage, ioDispatcher = Dispatchers.Unconfined)
+
+                testRepo.saveContentProgress(
+                    listId = "101",
+                    contentType = ProgressContentType.VOD,
+                    contentId = "501",
+                    positionMs = 10_000,
+                    durationMs = 100_000
+                )
+
+                mockWebServer.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"status": "active"}""")
+                )
+                mockWebServer.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr1", "password": "pwd1", "status": "active"}]}""")
+                )
+                mockWebServer.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""[{"stream_id": "501", "name": "Inception", "stream_icon": "http://img/501.jpg", "category_id": "1"}]""")
+                )
+
+                val testScope = CoroutineScope(Dispatchers.Unconfined)
+                val viewModel = ActivationViewModel(testRepo, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+                viewModel.initialize()
+
+                viewModel.refreshContinueWatchingList()
+                assertEquals("Filme #501", viewModel.uiState.value.continueWatchingList.firstOrNull()?.title)
+
+                // Carrega catálogo de filmes em segundo plano
+                viewModel.loadAllVodStreamsForSelectedList(forceRefresh = false)
+
+                val stateAfterCatalog = viewModel.uiState.value
+                val item = stateAfterCatalog.continueWatchingList.firstOrNull()
+                assertNotNull(item)
+                assertEquals("Inception", item.title, "O título deve ser atualizado para 'Inception' após o carregamento do catálogo")
+                assertEquals("http://img/501.jpg", item.coverUrl, "A URL da capa deve ser atualizada do catálogo em memória")
+            } finally {
+                testTempDir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun testSeriesCatalogMetadataUpdateRefreshesContinueWatchingTitles() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            val testTempDir = createTempDir()
+            try {
+                val testStorage = WindowsContentProgressStorage(testTempDir)
+                val testRepo = WindowsDeviceRepository(identityStorage, apiClient, testStorage, ioDispatcher = Dispatchers.Unconfined)
+
+                testRepo.saveContentProgress(
+                    listId = "101",
+                    contentType = ProgressContentType.SERIES,
+                    contentId = "801",
+                    episodeId = "ep101",
+                    positionMs = 10_000,
+                    durationMs = 100_000
+                )
+
+                mockWebServer.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"status": "active"}""")
+                )
+                mockWebServer.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr1", "password": "pwd1", "status": "active"}]}""")
+                )
+                mockWebServer.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""[{"series_id": "801", "name": "Breaking Bad", "cover": "http://img/801.jpg", "category_id": "10"}]""")
+                )
+
+                val testScope = CoroutineScope(Dispatchers.Unconfined)
+                val viewModel = ActivationViewModel(testRepo, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+                viewModel.initialize()
+
+                viewModel.refreshContinueWatchingList()
+                assertEquals("Série #801", viewModel.uiState.value.continueWatchingList.firstOrNull()?.title)
+
+                // Carrega catálogo de séries em segundo plano
+                viewModel.loadAllSeriesForSelectedList(forceRefresh = false)
+
+                val stateAfterCatalog = viewModel.uiState.value
+                val item = stateAfterCatalog.continueWatchingList.firstOrNull()
+                assertNotNull(item)
+                assertEquals("Breaking Bad", item.title, "O título da série deve ser atualizado para 'Breaking Bad' após o carregamento do catálogo")
+                assertEquals("http://img/801.jpg", item.coverUrl, "A URL da capa da série deve ser atualizada do catálogo em memória")
+            } finally {
+                testTempDir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun testDeterministicDelayedProgressResponseIsDiscardedOnListSwitchAndSameList() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            val testTempDir = createTempDir()
+            try {
+                val testStorage = WindowsContentProgressStorage(testTempDir)
+
+                var delayFirstCall = false
+                var deferredResponse: kotlinx.coroutines.CompletableDeferred<List<com.lcplayer.windows.model.ContentProgressItem>>? = null
+
+                val testRepo = object : WindowsDeviceRepository(identityStorage, apiClient, testStorage, ioDispatcher = Dispatchers.Unconfined) {
+                    override suspend fun getContentProgressForList(listId: String): List<com.lcplayer.windows.model.ContentProgressItem> {
+                        if (delayFirstCall && listId == "101") {
+                            delayFirstCall = false
+                            val deferred = kotlinx.coroutines.CompletableDeferred<List<com.lcplayer.windows.model.ContentProgressItem>>()
+                            deferredResponse = deferred
+                            return deferred.await()
+                        }
+                        return super.getContentProgressForList(listId)
+                    }
+                }
+
+                testRepo.saveContentProgress(
+                    listId = "101",
+                    contentType = ProgressContentType.VOD,
+                    contentId = "m101",
+                    positionMs = 10_000,
+                    durationMs = 100_000
+                )
+                testRepo.saveContentProgress(
+                    listId = "102",
+                    contentType = ProgressContentType.VOD,
+                    contentId = "m102",
+                    positionMs = 10_000,
+                    durationMs = 100_000
+                )
+
+                mockWebServer.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"status": "active"}""")
+                )
+                mockWebServer.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr1", "password": "pwd1", "status": "active"}, {"id": "102", "title": "Lista 2", "dns": "$serverUrl", "username": "usr2", "password": "pwd2", "status": "active"}]}""")
+                )
+
+                val testScope = CoroutineScope(Dispatchers.Unconfined)
+                val viewModel = ActivationViewModel(testRepo, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+                viewModel.initialize()
+
+                // CENÁRIO 1: Consulta 1 para Lista 101 fica pausada aguardando o deferred
+                delayFirstCall = true
+                viewModel.selectListAndOpenHome("101")
+                assertNotNull(deferredResponse, "Consulta da Lista 101 deve estar pausada")
+
+                // Usuário muda imediatamente para Lista 102 (Consulta 2 completa no ato)
+                viewModel.selectListAndOpenHome("102")
+
+                val stateList102 = viewModel.uiState.value
+                assertEquals("102", stateList102.selectedListId)
+                assertEquals("m102", stateList102.continueWatchingList.firstOrNull()?.progressItem?.contentId)
+
+                // Agora a Consulta 1 atrasada da Lista 101 finalmente responde
+                deferredResponse?.complete(listOf(
+                    com.lcplayer.windows.model.ContentProgressItem(
+                        listId = "101",
+                        contentType = ProgressContentType.VOD,
+                        contentId = "m101",
+                        positionMs = 10_000,
+                        durationMs = 100_000,
+                        completed = false
+                    )
+                ))
+
+                // Confirma que a resposta atrasada da Lista 101 foi DESCARTADA e não sobrescreveu os dados da Lista 102
+                val stateAfterLateResponse = viewModel.uiState.value
+                assertEquals("102", stateAfterLateResponse.selectedListId)
+                assertEquals("m102", stateAfterLateResponse.continueWatchingList.firstOrNull()?.progressItem?.contentId, "Resposta atrasada da Lista 101 não deve sobrescrever a Lista 102")
+
+                // CENÁRIO 2: Requisição antiga atrasada dentro da MESMA lista
+                delayFirstCall = true
+                viewModel.selectListAndOpenHome("101") // Req 1 para 101 pausada no deferredResponse
+                val lateDeferred = deferredResponse
+                assertNotNull(lateDeferred, "Req 1 deve estar pausada")
+
+                // Desativa o delay para que a Req 2 complete na hora
+                delayFirstCall = false
+                val futureTime = System.currentTimeMillis() + 100000L
+                testRepo.saveContentProgress(
+                    listId = "101",
+                    contentType = ProgressContentType.VOD,
+                    contentId = "m101_novo",
+                    positionMs = 20_000,
+                    durationMs = 100_000,
+                    updatedAt = futureTime
+                )
+                viewModel.refreshContinueWatchingList() // Req 2 completa
+
+                assertEquals("m101_novo", viewModel.uiState.value.continueWatchingList.firstOrNull()?.progressItem?.contentId)
+
+                // Agora a Req 1 antiga e obsoleta responde
+                lateDeferred.complete(listOf(
+                    com.lcplayer.windows.model.ContentProgressItem(
+                        listId = "101",
+                        contentType = ProgressContentType.VOD,
+                        contentId = "m101_antigo",
+                        positionMs = 1_000,
+                        durationMs = 100_000,
+                        completed = false
+                    )
+                ))
+
+                // Confirma que a Req 1 antiga foi DESCARTADA e NÃO sobrescreveu a Req 2 mais recente na mesma lista
+                assertEquals("m101_novo", viewModel.uiState.value.continueWatchingList.firstOrNull()?.progressItem?.contentId, "Resposta antiga fora de ordem na mesma lista deve ser descartada")
+            } finally {
+                testTempDir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun testContinueWatchingLimitsTo12MostRecentItems() {
+        runBlocking {
+            val testTempDir = createTempDir()
+            try {
+                val testStorage = WindowsContentProgressStorage(testTempDir)
+                val testRepo = WindowsDeviceRepository(identityStorage, apiClient, testStorage, ioDispatcher = Dispatchers.Unconfined)
+
+                // Salva 15 filmes em andamento para a mesma lista com timestamps de 100 a 1500
+                for (i in 1..15) {
+                    testRepo.saveContentProgress(
+                        listId = "101",
+                        contentType = ProgressContentType.VOD,
+                        contentId = "movie_$i",
+                        positionMs = 10_000,
+                        durationMs = 100_000,
+                        updatedAt = (i * 100).toLong()
+                    )
+                }
+
+                val testScope = CoroutineScope(Dispatchers.Unconfined)
+                val viewModel = ActivationViewModel(testRepo, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+
+                val rawList = testRepo.getContentProgressForList("101")
+                assertEquals(15, rawList.size, "O armazenamento deve preservar todos os 15 registros de progresso")
+
+                val items = viewModel.processContinueWatchingItems("101", rawList)
+
+                assertEquals(12, items.size, "A apresentação deve limitar exatamente aos 12 conteúdos em andamento mais recentes")
+                assertEquals("movie_15", items[0].progressItem.contentId, "O item com updatedAt mais recente (1500) deve ser o primeiro")
+                assertEquals("movie_4", items[11].progressItem.contentId, "O 12º item deve corresponder ao movie_4 (400)")
+                assertFalse(items.any { it.progressItem.contentId == "movie_1" }, "movie_1 (100) deve ser omitido da apresentação")
+                assertFalse(items.any { it.progressItem.contentId == "movie_2" }, "movie_2 (200) deve ser omitido da apresentação")
+                assertFalse(items.any { it.progressItem.contentId == "movie_3" }, "movie_3 (300) deve ser omitido da apresentação")
+            } finally {
+                testTempDir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun testRefreshListsWithNoticeSuccessShowsSuccessMessage() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            viewModel.triggerRefreshWithNotice()
+
+            val state = viewModel.uiState.value
+            assertTrue(state.isOnlineConfirmed)
+            assertEquals("Informações atualizadas com sucesso!", state.refreshNoticeMessage)
+            assertFalse(state.isRefreshInProgress)
+            assertFalse(state.isCheckingOnline)
+        }
+    }
+
+    @Test
+    fun testRefreshListsWithNoticeErrorShowsErrorMessageEvenIfPreviouslyConfirmed() {
+        runBlocking {
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            // 1. Inicializa com sucesso primeiro
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(repository, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+            assertTrue(viewModel.uiState.value.isOnlineConfirmed)
+
+            // 2. Agora o servidor falha com HTTP 503
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(503)
+                    .setBody("""{"error": "unavailable"}""")
+            )
+
+            viewModel.triggerRefreshWithNotice()
+
+            val state = viewModel.uiState.value
+            assertFalse(state.isOnlineConfirmed, "isOnlineConfirmed deve ser falso após falha na nova tentativa")
+            assertEquals("Não foi possível atualizar. Tente novamente.", state.refreshNoticeMessage, "Deve exibir mensagem de erro e NUNCA de falso sucesso")
+            assertFalse(state.isRefreshInProgress)
+            assertFalse(state.isCheckingOnline)
+        }
+    }
+
+    @Test
+    fun testRefreshListsWithNoticeDelayedResponseBlocksRepeatedClicksAndShowsSuccessOnCompletion() {
+        runBlocking {
+            var useDeferred = false
+            val pendingDeferred = kotlinx.coroutines.CompletableDeferred<com.lcplayer.windows.repository.DeviceCheckResult>()
+
+            val testRepo = object : WindowsDeviceRepository(identityStorage, apiClient, ioDispatcher = Dispatchers.Unconfined) {
+                override suspend fun checkDeviceStatusAndListsOnline(): com.lcplayer.windows.repository.DeviceCheckResult {
+                    if (useDeferred) {
+                        return pendingDeferred.await()
+                    }
+                    return super.checkDeviceStatusAndListsOnline()
+                }
+            }
+
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(testRepo, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+
+            // 1. Dispara a atualização atrasada -> O repositório vai suspender aguardando o pendingDeferred
+            useDeferred = true
+            val firstStarted = viewModel.triggerRefreshWithNotice()
+            assertTrue(firstStarted, "Primeiro disparo de atualização deve ter sucesso")
+
+            // 2. Comprova que a mensagem "Atualizando informações..." está visível enquanto aguarda a resposta
+            val stateDuringWait = viewModel.uiState.value
+            assertTrue(stateDuringWait.isRefreshInProgress, "isRefreshInProgress deve ser true enquanto a chamada está pendente")
+            assertTrue(stateDuringWait.isCheckingOnline, "isCheckingOnline deve ser true enquanto a chamada está pendente")
+            assertEquals("Atualizando informações...", stateDuringWait.refreshNoticeMessage)
+
+            // 3. Tenta disparar segundo clique enquanto a primeira atualização está pendente -> Comprova bloqueio imediato!
+            val secondAttemptStarted = viewModel.triggerRefreshWithNotice()
+            assertFalse(secondAttemptStarted, "Segundo clique enquanto a consulta está pendente deve ser bloqueado imediatamente")
+
+            // 4. Agora completa a resposta pendente com Sucesso
+            pendingDeferred.complete(
+                com.lcplayer.windows.repository.DeviceCheckResult.Success(
+                    activationStatus = ActivationStatus.ACTIVE,
+                    displayMessage = "Sucesso",
+                    listSummaries = emptyList()
+                )
+            )
+
+            // 5. Comprova que SOMENTE AGORA a mensagem muda para sucesso confirmado
+            val stateAfterCompletion = viewModel.uiState.value
+            assertTrue(stateAfterCompletion.isOnlineConfirmed)
+            assertEquals("Informações atualizadas com sucesso!", stateAfterCompletion.refreshNoticeMessage)
+            assertFalse(stateAfterCompletion.isRefreshInProgress)
+            assertFalse(stateAfterCompletion.isCheckingOnline)
+        }
+    }
+
+    @Test
+    fun testRefreshListsWithNoticeDelayedResponseFailureShowsErrorEvenIfPreviouslyOnline() {
+        runBlocking {
+            var useDeferred = false
+            val pendingDeferred = kotlinx.coroutines.CompletableDeferred<com.lcplayer.windows.repository.DeviceCheckResult>()
+
+            val testRepo = object : WindowsDeviceRepository(identityStorage, apiClient, ioDispatcher = Dispatchers.Unconfined) {
+                override suspend fun checkDeviceStatusAndListsOnline(): com.lcplayer.windows.repository.DeviceCheckResult {
+                    if (useDeferred) {
+                        return pendingDeferred.await()
+                    }
+                    return super.checkDeviceStatusAndListsOnline()
+                }
+            }
+
+            val serverUrl = mockWebServer.url("/").toString().trimEnd('/')
+
+            // 1. Inicializa em estado online confirmado
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active"}""")
+            )
+            mockWebServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status": "active", "lists": [{"id": "101", "title": "Lista 1", "dns": "$serverUrl", "username": "usr", "password": "pwd", "status": "active"}]}""")
+            )
+
+            val testScope = CoroutineScope(Dispatchers.Unconfined)
+            val viewModel = ActivationViewModel(testRepo, scope = testScope, ioDispatcher = Dispatchers.Unconfined)
+            viewModel.initialize()
+            assertTrue(viewModel.uiState.value.isOnlineConfirmed)
+
+            // 2. Prepara atualização atrasada que vai falhar
+            useDeferred = true
+            val refreshStarted = viewModel.triggerRefreshWithNotice()
+            assertTrue(refreshStarted)
+
+            // Durante a espera, estado é "Atualizando informações..."
+            assertEquals("Atualizando informações...", viewModel.uiState.value.refreshNoticeMessage)
+
+            // Libera a resposta como Erro HTTP 503
+            pendingDeferred.complete(
+                com.lcplayer.windows.repository.DeviceCheckResult.Error(
+                    httpCode = 503,
+                    displayMessage = "Serviço indisponível",
+                    isNetworkOrTimeout = true
+                )
+            )
+
+            // Comprova que o estado anterior isOnlineConfirmed=true NÃO gera falso sucesso
+            val stateAfterError = viewModel.uiState.value
+            assertFalse(stateAfterError.isOnlineConfirmed, "isOnlineConfirmed deve ser falso após erro na atualização")
+            assertEquals("Não foi possível atualizar. Tente novamente.", stateAfterError.refreshNoticeMessage, "Deve exibir mensagem de erro real e jamais falso sucesso")
+            assertFalse(stateAfterError.isRefreshInProgress)
+            assertFalse(stateAfterError.isCheckingOnline)
         }
     }
 }

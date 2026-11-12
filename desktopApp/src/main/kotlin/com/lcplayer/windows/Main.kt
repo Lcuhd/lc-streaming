@@ -340,7 +340,7 @@ private fun MainAppContent(
                             viewModel.loadAllSeriesForSelectedList(forceRefresh = false)
                         },
                         onReturnToLists = onReturnToListsFromHome,
-                        onRefreshLists = onCheckStatusOnline
+                        onRefreshLists = { viewModel.triggerRefreshWithNotice() }
                     )
                 }
             }
@@ -349,13 +349,13 @@ private fun MainAppContent(
                 uiState = uiState,
                 onSelectList = onSelectListAndOpenHome,
                 onTogglePrimaryList = onTogglePrimaryList,
-                onRefreshLists = onCheckStatusOnline
+                onRefreshLists = { viewModel.triggerRefreshWithNotice() }
             )
         }
     } else {
         ActivationScreen(
             uiState = uiState,
-            onCheckStatusOnline = onCheckStatusOnline,
+            onCheckStatusOnline = { viewModel.triggerRefreshWithNotice() },
             onRetryLoad = onRetryLoad
         )
     }
