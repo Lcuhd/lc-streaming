@@ -135,6 +135,8 @@ fun CategoriesScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val liveSearchCatalog by viewModel.liveSearchCatalog.collectAsStateWithLifecycle()
+    val isLoadingLiveSearchCatalog by viewModel.isLoadingLiveSearchCatalog.collectAsStateWithLifecycle()
     val categoriesState = uiState.contentCategoriesState
     val snackbarHostState = remember { SnackbarHostState() }
     val initialFocusRequester = remember { FocusRequester() }
@@ -480,6 +482,8 @@ fun CategoriesScreen(
                             }
                         },
                         streamsState = categoriesState.liveStreamsState,
+                       searchCatalogChannels = liveSearchCatalog?.takeIf { it.first == categoriesState.listId }?.second,
+                       onSearchCatalogNeeded = viewModel::ensureLiveSearchCatalog,
                         channelEpgStates = uiState.channelEpgStates,
                         listTitle = categoriesState.listTitle,
                         onBackClick = {

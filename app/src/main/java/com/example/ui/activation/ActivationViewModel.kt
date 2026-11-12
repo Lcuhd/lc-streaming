@@ -76,6 +76,20 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _uiState = MutableStateFlow(ActivationUiState())
     val uiState: StateFlow<ActivationUiState> = _uiState.asStateFlow()
+    // Catalogo geral usado exclusivamente pela pesquisa de TV.
+    private val _liveSearchCatalog =
+        MutableStateFlow<Pair<String, List<LiveStreamChannel>>?>(null)
+    val liveSearchCatalog:
+        StateFlow<Pair<String, List<LiveStreamChannel>>?> =
+        _liveSearchCatalog.asStateFlow()
+
+    private val _isLoadingLiveSearchCatalog = MutableStateFlow(false)
+    val isLoadingLiveSearchCatalog: StateFlow<Boolean> =
+        _isLoadingLiveSearchCatalog.asStateFlow()
+
+    private var liveSearchCatalogJob: Job? = null
+    private var liveSearchCatalogListId: String? = null
+
 
     companion object {
         private const val TAG = "LCPlayer_Admin"
@@ -678,6 +692,67 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
      * Requisito 2: Apenas listas ativas com dispositivo ativo podem consultar categorias.
      * Requisitos 11 e 12: Descarta dados de qualquer lista anterior, garantindo isolamento total.
      */
+    /**
+     * Consulta todos os canais somente quando a busca realmente precisa.
+     * Uma unica consulta por lista permanece em memoria durante a sessao.
+     */
+    fun ensureLiveSearchCatalog(query: String) {
+        if (query.trim().length < 2) return
+
+        val state = _uiState.value
+        if (state.status != ActivationStatus.ACTIVE) return
+
+        val listId = state.contentCategoriesState?.listId ?: return
+        val list = state.lists.firstOrNull {
+            it.id == listId && it.status == ListStatus.ACTIVE
+        } ?: return
+
+        if (_liveSearchCatalog.value?.first == listId) return
+        if (liveSearchCatalogListId == listId &&
+            liveSearchCatalogJob?.isActive == true) return
+
+        liveSearchCatalogJob?.cancel()
+        liveSearchCatalogListId = listId
+        _liveSearchCatalog.value = null
+        _isLoadingLiveSearchCatalog.value = true
+
+        liveSearchCatalogJob = viewModelScope.launch {
+            try {
+                val result = repository.fetchAllLiveStreamsForSearchOnline(list)
+
+                if (_uiState.value.contentCategoriesState?.listId != listId ||
+                    liveSearchCatalogListId != listId) return@launch
+
+                when (result) {
+                    is LiveStreamsLoadResult.Success -> {
+                        _liveSearchCatalog.value = listId to result.channels
+                    }
+                    is LiveStreamsLoadResult.Empty -> {
+                        _liveSearchCatalog.value = listId to emptyList()
+                    }
+                    else -> {
+                        Log.w(TAG, "Falha ao carregar catalogo geral de TV")
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.e(TAG, "Erro ao consultar catalogo geral de TV", error)
+            } finally {
+                if (liveSearchCatalogListId == listId) {
+                    _isLoadingLiveSearchCatalog.value = false
+                }
+            }
+        }
+    }
+
+    private fun resetLiveSearchCatalog() {
+        liveSearchCatalogJob?.cancel()
+        liveSearchCatalogJob = null
+        liveSearchCatalogListId = null
+        _liveSearchCatalog.value = null
+        _isLoadingLiveSearchCatalog.value = false
+    }
     fun openContentCategories(list: DeviceListModel) {
         userManualLoggedOut = false
         if (list.status != ListStatus.ACTIVE) {
@@ -695,6 +770,7 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
+        resetLiveSearchCatalog()
         Log.d(TAG, "Abrindo catálogo de categorias para a lista '${list.title}' (ID: ${list.id})")
 
         val wasOnMyLists = _uiState.value.currentSection == AppScreenSection.MY_LISTS

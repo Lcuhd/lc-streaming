@@ -114,6 +114,8 @@ fun CategoryChannelsView(
     activeList: DeviceListModel? = null,
     onSelectCategory: ((XtreamCategory) -> Unit)? = null,
     streamsState: LiveStreamsState?,
+    searchCatalogChannels: List<LiveStreamChannel>? = null,
+    onSearchCatalogNeeded: (String) -> Unit,
     channelEpgStates: Map<String, ShortEpgState> = emptyMap(),
     listTitle: String,
     onBackClick: () -> Unit,
@@ -146,6 +148,8 @@ fun CategoryChannelsView(
                 activeList = activeList,
                 onSelectCategory = onSelectCategory,
                 channels = channels,
+                searchCatalogChannels = searchCatalogChannels,
+                onSearchCatalogNeeded = onSearchCatalogNeeded,
                 isLoading = isLoading,
                 errorMessage = errorMessage,
                 epgStates = channelEpgStates,
@@ -164,6 +168,8 @@ fun CategoryChannelsView(
                 allCategories = allCategories,
                 onSelectCategory = onSelectCategory,
                 channels = channels,
+                searchCatalogChannels = searchCatalogChannels,
+                onSearchCatalogNeeded = onSearchCatalogNeeded,
                 isLoading = isLoading,
                 errorMessage = errorMessage,
                 epgStates = channelEpgStates,
@@ -192,6 +198,8 @@ private fun WideThreePaneChannelsView(
     activeList: DeviceListModel?,
     onSelectCategory: ((XtreamCategory) -> Unit)?,
     channels: List<LiveStreamChannel>,
+    searchCatalogChannels: List<LiveStreamChannel>? = null,
+    onSearchCatalogNeeded: (String) -> Unit,
     isLoading: Boolean,
     errorMessage: String?,
     epgStates: Map<String, ShortEpgState>,
@@ -217,9 +225,15 @@ private fun WideThreePaneChannelsView(
         else allCategories.filter { SearchUtils.matchesSearchQuery(it.categoryName, categorySearchQuery) }
     }
 
-    val filteredChannels = remember(channels, channelSearchQuery) {
+    LaunchedEffect(channelSearchQuery) {
+        if (channelSearchQuery.trim().length >= 2) {
+            delay(400)
+            onSearchCatalogNeeded(channelSearchQuery)
+        }
+    }
+    val filteredChannels = remember(channels, channelSearchQuery, searchCatalogChannels) {
         if (channelSearchQuery.isBlank()) channels
-        else channels.filter { SearchUtils.matchesSearchQuery(it.name, channelSearchQuery) }
+        else (searchCatalogChannels ?: channels).filter { SearchUtils.matchesSearchQuery(it.name, channelSearchQuery) }
     }
 
     // Debounce de 700ms para iniciar a reprodução do preview de vídeo ao navegar pelo D-pad
@@ -718,6 +732,8 @@ private fun MobileChannelsView(
     allCategories: List<XtreamCategory>,
     onSelectCategory: ((XtreamCategory) -> Unit)?,
     channels: List<LiveStreamChannel>,
+    searchCatalogChannels: List<LiveStreamChannel>? = null,
+    onSearchCatalogNeeded: (String) -> Unit,
     isLoading: Boolean,
     errorMessage: String?,
     epgStates: Map<String, ShortEpgState>,
@@ -733,9 +749,15 @@ private fun MobileChannelsView(
     var isSearchActive by remember { mutableStateOf(false) }
     var searchQuery by remember(category.categoryId) { mutableStateOf("") }
 
-    val filteredChannels = remember(channels, searchQuery) {
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.trim().length >= 2) {
+            delay(400)
+            onSearchCatalogNeeded(searchQuery)
+        }
+    }
+    val filteredChannels = remember(channels, searchQuery, searchCatalogChannels) {
         if (searchQuery.isBlank()) channels
-        else channels.filter { SearchUtils.matchesSearchQuery(it.name, searchQuery) }
+        else (searchCatalogChannels ?: channels).filter { SearchUtils.matchesSearchQuery(it.name, searchQuery) }
     }
 
     Column(

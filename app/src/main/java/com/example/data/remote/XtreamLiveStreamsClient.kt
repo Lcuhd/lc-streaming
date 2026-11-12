@@ -228,6 +228,69 @@ class XtreamLiveStreamsClient(
         return channel.categoryId.trim() == targetCategoryId.trim()
     }
 
+    /**
+     * Consulta todos os canais sob demanda para a pesquisa por secao.
+     * Nao modifica o carregamento normal das categorias.
+     */
+    fun fetchAllLiveStreams(
+        dns: String,
+        username: String,
+        password: String
+    ): LiveStreamsLoadResult {
+        if (dns.isBlank() || username.isBlank() || password.isBlank()) {
+            return LiveStreamsLoadResult.AuthError(
+                displayMessage = "Credenciais nao configuradas para esta lista",
+                categoryId = ""
+            )
+        }
+
+        val url = try {
+            buildLiveStreamsUrl(dns, username, password)
+        } catch (_: Exception) {
+            return LiveStreamsLoadResult.NetworkError(
+                displayMessage = "Nao foi possivel preparar a consulta de canais",
+                categoryId = ""
+            )
+        }
+
+        val result = executeStreamsRequest(
+            url = url,
+            safeHost = extractSafeHost(dns),
+            categoryId = "",
+            categoryName = "Pesquisa",
+            isDirect = false
+        )
+
+        return when (result) {
+            is StreamsFetchResponse.Success -> {
+                if (result.channels.isEmpty()) {
+                    LiveStreamsLoadResult.Empty(
+                        displayMessage = "Nenhum canal disponivel para pesquisa",
+                        categoryId = "",
+                        filterStrategyUsed = "Consulta geral Xtream"
+                    )
+                } else {
+                    LiveStreamsLoadResult.Success(
+                        channels = result.channels,
+                        categoryId = "",
+                        filterStrategyUsed = "Consulta geral Xtream"
+                    )
+                }
+            }
+
+            is StreamsFetchResponse.AuthError ->
+                LiveStreamsLoadResult.AuthError(
+                    displayMessage = result.message,
+                    categoryId = ""
+                )
+
+            is StreamsFetchResponse.NetworkError ->
+                LiveStreamsLoadResult.NetworkError(
+                    displayMessage = result.message,
+                    categoryId = ""
+                )
+        }
+    }
     private fun executeStreamsRequest(
         url: String,
         safeHost: String,

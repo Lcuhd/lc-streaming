@@ -167,6 +167,26 @@ class DeviceRepository(
      * Consulta os canais reais pertencentes a uma categoria de TV ao vivo no servidor Xtream.
      * Somente permitido para listas ativas.
      */
+    /**
+     * Consulta geral de TV, executada somente sob demanda pela pesquisa.
+     * Preserva o carregamento existente por categoria.
+     */
+    suspend fun fetchAllLiveStreamsForSearchOnline(
+        list: DeviceListModel
+    ): LiveStreamsLoadResult = withContext(Dispatchers.IO) {
+        if (list.status != ListStatus.ACTIVE) {
+            return@withContext LiveStreamsLoadResult.Error(
+                displayMessage = "Lista inativa. Pesquisa não permitida.",
+                categoryId = ""
+            )
+        }
+
+        xtreamLiveStreamsClient.fetchAllLiveStreams(
+            dns = list.dns,
+            username = list.username,
+            password = list.password
+        )
+    }
     suspend fun fetchLiveStreamsForCategoryOnline(
         list: DeviceListModel,
         category: XtreamCategory
