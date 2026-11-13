@@ -45,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -589,6 +590,79 @@ private fun ActivationMainCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
+            var showReviewAccessDialog by remember { androidx.compose.runtime.mutableStateOf(false) }
+            var reviewDeviceId by remember { androidx.compose.runtime.mutableStateOf("") }
+            var reviewKey by remember { androidx.compose.runtime.mutableStateOf("") }
+
+            if (showReviewAccessDialog) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showReviewAccessDialog = false },
+                    title = { Text("Acesso de avaliação") },
+                    text = {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Informe as credenciais fornecidas para avaliação do LC Player.")
+                            androidx.compose.material3.OutlinedTextField(
+                                value = reviewDeviceId,
+                                onValueChange = { reviewDeviceId = it },
+                                label = { Text("Device ID") },
+                                singleLine = true
+                            )
+                            androidx.compose.material3.OutlinedTextField(
+                                value = reviewKey,
+                                onValueChange = { reviewKey = it },
+                                label = { Text("KEY") },
+                                singleLine = true,
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation()
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(
+                            enabled = reviewDeviceId.isNotBlank() && reviewKey.isNotBlank(),
+                            onClick = {
+                                viewModel.enterReviewAccess(reviewDeviceId.trim(), reviewKey.trim())
+                                showReviewAccessDialog = false
+                                reviewDeviceId = ""
+                                reviewKey = ""
+                            }
+                        ) {
+                            Text("Entrar")
+                        }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = { showReviewAccessDialog = false }
+                        ) {
+                            Text("Cancelar")
+                        }
+                    }
+                )
+            }
+
+            // Acesso demonstrativo para revisão Google Play
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .clip(AppCorners.md)
+                    .background(TvSurfaceVariant)
+                    .tvFocusable(
+                        shape = AppCorners.md,
+                        focusBorderColor = TvFocusBorder,
+                        onClick = { showReviewAccessDialog = true }
+                    )
+                    .testTag("btn_google_review_access"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "ACESSO DE AVALIAÇÃO",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                     ) {

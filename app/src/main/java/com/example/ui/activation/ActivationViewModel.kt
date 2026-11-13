@@ -237,6 +237,111 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
     }
+    // Sessão demonstrativa: não modifica a identidade persistida.
+    private var restoreReviewSession: (() -> Unit)? = null
+
+    fun enterReviewAccess(deviceId: String, key: String) {
+        val reviewId = deviceId.trim()
+        val reviewKey = key.trim()
+
+        if (reviewId.isBlank() || reviewKey.isBlank()) return
+        if (_uiState.value.isChecking || restoreReviewSession != null) return
+
+        val previousState = _uiState.value
+        val previousManualLogout = userManualLoggedOut
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isChecking = true, toastFeedback = null)
+            }
+
+            try {
+                val verification = repository.checkReviewDeviceStatusOnline(
+                    reviewId, reviewKey
+                )
+
+                if (verification !is LcAdminResponse.Success ||
+                    verification.activationStatus != ActivationStatus.ACTIVE
+                ) {
+                    _uiState.update {
+                        it.copy(
+                            isChecking = false,
+                            toastFeedback = "Credenciais de avaliação inválidas ou dispositivo inativo"
+                        )
+                    }
+                    return@launch
+                }
+
+                val response = repository.fetchReviewDeviceListsOnline(
+                    reviewId, reviewKey
+                )
+
+                if (response !is LcAdminListsResponse.Success ||
+                    response.deviceStatus != ActivationStatus.ACTIVE
+                ) {
+                    _uiState.update {
+                        it.copy(
+                            isChecking = false,
+                            toastFeedback = "Não foi possível acessar a lista demonstrativa"
+                        )
+                    }
+                    return@launch
+                }
+
+                val activeLists = response.lists.filter {
+                    it.status == ListStatus.ACTIVE
+                }
+
+                if (activeLists.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            isChecking = false,
+                            toastFeedback = "Nenhuma lista demonstrativa ativa"
+                        )
+                    }
+                    return@launch
+                }
+
+                restoreReviewSession = {
+                    userManualLoggedOut = previousManualLogout
+                    _uiState.value = previousState.copy(
+                        isChecking = false,
+                        isLoadingLists = false,
+                        toastFeedback = "Avaliação encerrada"
+                    )
+                }
+
+                _uiState.update {
+                    it.copy(
+                        isChecking = false,
+                        isLoadingLists = false,
+                        status = ActivationStatus.ACTIVE,
+                        lists = response.lists,
+                        listsFeedbackMessage = response.displayMessage,
+                        selectedListId = null,
+                        contentCategoriesState = null,
+                        isAutoSelectedList = false,
+                        currentSection = AppScreenSection.MY_LISTS,
+                        isResolvingStartupRoute = false
+                    )
+                }
+
+                if (activeLists.size == 1) {
+                    openContentCategories(activeLists.first())
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.e(TAG, "Falha no acesso demonstrativo", error)
+                _uiState.update {
+                    it.copy(
+                        isChecking = false,
+                        toastFeedback = "Erro de conexão no acesso de avaliação"
+                    )
+                }
+            }
+        }
+    }
 
     /**
      * Consulta o endpoint /api/public/device-lists para carregar as listas
@@ -721,6 +826,15 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
                 val result = repository.fetchAllLiveStreamsForSearchOnline(list)
 
                 if (_uiState.value.contentCategoriesState?.listId != listId ||
+        restoreReviewSession?.let { restore ->
+            restoreReviewSession = null
+            resetLiveSearchCatalog()
+            restore()
+            _uiState.update {
+                it.copy(currentSection = AppScreenSection.ACTIVATION)
+            }
+            return
+        }
                     liveSearchCatalogListId != listId) return@launch
 
                 when (result) {

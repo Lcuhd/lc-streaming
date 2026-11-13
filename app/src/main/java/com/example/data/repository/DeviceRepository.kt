@@ -89,6 +89,23 @@ class DeviceRepository(
      * Realiza a chamada HTTP real ao LC Admin utilizando o Device ID e KEY persistentes.
      * Atualiza o status no armazenamento local sincronizado caso retorne com sucesso.
      */
+    /**
+     * Consultas exclusivas da sessão de avaliação.
+     * Não alteram a identidade nem o status persistido do aparelho.
+     */
+    suspend fun checkReviewDeviceStatusOnline(
+        deviceId: String,
+        key: String
+    ): LcAdminResponse = withContext(Dispatchers.IO) {
+        apiClient.checkDeviceStatus(deviceId, key)
+    }
+
+    suspend fun fetchReviewDeviceListsOnline(
+        deviceId: String,
+        key: String
+    ): LcAdminListsResponse = withContext(Dispatchers.IO) {
+        apiClient.fetchDeviceLists(deviceId, key)
+    }
     suspend fun checkDeviceStatusOnline(deviceId: String, key: String): LcAdminResponse = withContext(Dispatchers.IO) {
         val response = apiClient.checkDeviceStatus(deviceId, key)
         val now = System.currentTimeMillis()
