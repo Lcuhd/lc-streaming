@@ -358,7 +358,14 @@ fun HomeScreen(
                 // SEÇÃO 0: CONTINUAR ASSISTINDO (EXIBIDO SOMENTE SE HOUVER ITENS EM ANDAMENTO)
                 if (uiState.continueWatchingList.isNotEmpty()) {
                     ContinueWatchingSection(
-                        continueWatchingList = uiState.continueWatchingList
+                        continueWatchingList = uiState.continueWatchingList,
+                        onItemClick = { item ->
+                            if (item.progressItem.contentType == ProgressContentType.VOD) {
+                                onSelectMovieAndShowDetails(item.progressItem.contentId)
+                            } else {
+                                onSelectSeriesAndShowDetails(item.progressItem.contentId)
+                            }
+                        }
                     )
                 }
 
@@ -1000,8 +1007,9 @@ internal fun CompactCategoriesHeaderBar(
 @Composable
 private fun ContinueWatchingSection(
     continueWatchingList: List<ContinueWatchingItem>,
+    onItemClick: (ContinueWatchingItem) -> Unit,
     modifier: Modifier = Modifier
-) {
+){
     if (continueWatchingList.isEmpty()) return
 
     val lazyListState = rememberLazyListState()
@@ -1073,7 +1081,10 @@ private fun ContinueWatchingSection(
                     items = continueWatchingList,
                     key = { it.progressItem.progressKey }
                 ) { item ->
-                    ContinueWatchingCard(item = item)
+                    ContinueWatchingCard(
+                        item = item,
+                        onClick = { onItemClick(item) }
+                    )
                 }
             }
 
@@ -1130,7 +1141,8 @@ private fun ContinueWatchingSection(
 
 @Composable
 private fun ContinueWatchingCard(
-    item: ContinueWatchingItem
+    item: ContinueWatchingItem,
+    onClick: () -> Unit
 ) {
     val coverBitmap = rememberAsyncHomeCover(item.coverUrl)
 
@@ -1140,7 +1152,8 @@ private fun ContinueWatchingCard(
     Surface(
         modifier = Modifier
             .width(170.dp)
-            .height(270.dp),
+            .height(270.dp)
+            .clickable { onClick() },
         shape = RoundedCornerShape(12.dp),
         color = TvCardBackground,
         border = BorderStroke(1.dp, TvSurfaceVariant),
