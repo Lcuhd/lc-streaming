@@ -31,5 +31,21 @@ tasks.test {
 compose.desktop {
   application {
     mainClass = "com.lcplayer.windows.MainKt"
+    javaHome = System.getenv("JAVA_HOME")
+
+    nativeDistributions {
+      targetFormats(
+        org.jetbrains.compose.desktop.application.dsl.TargetFormat.Exe
+      )
+      packageName = "LCPlayer"
+      packageVersion = "0.1.0"
+      appResourcesRootDir.set(layout.buildDirectory.dir("vlc-resources"))
+      windows {
+        menu = true
+        menuGroup = "LC Player"
+        shortcut = false
+
+      }
+    }
   }
 }

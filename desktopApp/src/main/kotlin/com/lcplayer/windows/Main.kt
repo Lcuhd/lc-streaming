@@ -68,6 +68,18 @@ import com.lcplayer.windows.ui.theme.TvTextPrimary
 import com.lcplayer.windows.ui.theme.TvTextSecondary
 
 fun main() = application {
+    remember {
+        System.getProperty("compose.application.resources.dir")
+            ?.let { java.io.File(it, "vlc") }
+            ?.takeIf {
+                it.resolve("libvlc.dll").isFile &&
+                        it.resolve("libvlccore.dll").isFile &&
+                        it.resolve("plugins").isDirectory
+            }
+            ?.let {
+                System.setProperty("jna.library.path", it.absolutePath)
+            }
+    }
     val repository = remember {
         val identityStorage = WindowsIdentityStorage()
         val apiClient = WindowsLcAdminApiClient()
