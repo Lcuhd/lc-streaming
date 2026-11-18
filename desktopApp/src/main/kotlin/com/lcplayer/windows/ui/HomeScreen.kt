@@ -332,7 +332,7 @@ fun HomeScreen(
                             }
                         }
                         TvSideNavItem.SETTINGS -> {
-                            showCredentialsModal = true
+                            onOpenNavSection(AppNavSection.SETTINGS)
                         }
                     }
                 }

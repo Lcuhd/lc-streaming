@@ -242,7 +242,7 @@ fun LiveTvScreen(
                                     }
                                 }
                                 TvSideNavItem.SETTINGS -> {
-                                    showCredentialsModal = true
+                                    onOpenNavSection(AppNavSection.SETTINGS)
                                 }
                             }
                         }

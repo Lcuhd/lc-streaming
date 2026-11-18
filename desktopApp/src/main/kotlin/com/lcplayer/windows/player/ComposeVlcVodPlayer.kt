@@ -124,6 +124,7 @@ fun ComposeVlcVodPlayer(
     onResolvePlaybackUrl: suspend (streamId: String, extension: String?) -> String?,
     onSaveSessionProgress: ((session: PlaybackSessionIdentity, positionMs: Long, durationMs: Long, forceCompleted: Boolean, updatedAt: Long) -> Unit)? = null,
     onLoadSessionProgress: suspend (session: PlaybackSessionIdentity) -> ContentProgressItem? = { null },
+    onMediaFinishedAndPlayNext: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var isLibVlcAvailable by remember { mutableStateOf<Boolean?>(null) }
@@ -132,6 +133,7 @@ fun ComposeVlcVodPlayer(
     var retryTrigger by remember { mutableStateOf(0) }
     var isMuted by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(true) }
+    var hasTriggeredAutoPlay by remember(sessionIdentity, movie.streamId) { mutableStateOf(false) }
 
     var currentTimeMs by remember { mutableStateOf(0L) }
     var totalDurationMs by remember { mutableStateOf(0L) }
@@ -589,6 +591,11 @@ fun ComposeVlcVodPlayer(
                         if (activeSession == boundSession && movie.streamId == targetStreamId) {
                             isPlaying = false
                             progressHandler.onMediaFinished(totalDurationMs)
+
+                            if (activeSession.contentType == ProgressContentType.SERIES && !hasTriggeredAutoPlay && onMediaFinishedAndPlayNext != null) {
+                                hasTriggeredAutoPlay = true
+                                onMediaFinishedAndPlayNext()
+                            }
                         }
                     }
                 }

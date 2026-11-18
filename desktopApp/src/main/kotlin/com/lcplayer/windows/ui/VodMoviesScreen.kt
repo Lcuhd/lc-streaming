@@ -317,7 +317,7 @@ fun VodMoviesScreen(
                                         onRefreshCategories()
                                     }
                                 }
-                                TvSideNavItem.SETTINGS -> showCredentialsModal = true
+                                TvSideNavItem.SETTINGS -> onOpenNavSection(AppNavSection.SETTINGS)
                             }
                         }
                     )

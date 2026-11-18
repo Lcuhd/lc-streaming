@@ -206,6 +206,34 @@ open class WindowsDeviceRepository(
     }
 
     /**
+     * Salva a preferência de formato de hora.
+     */
+    fun saveTimeFormat(is24h: Boolean) {
+        identityStorage.saveTimeFormat(is24h)
+    }
+
+    /**
+     * Retorna a preferência de formato de hora.
+     */
+    fun is24HourFormat(): Boolean {
+        return identityStorage.is24HourFormat()
+    }
+
+    /**
+     * Salva a preferência de próximo episódio automático.
+     */
+    fun saveAutoPlayNextEpisode(enabled: Boolean) {
+        identityStorage.saveAutoPlayNextEpisode(enabled)
+    }
+
+    /**
+     * Retorna a preferência de próximo episódio automático.
+     */
+    fun isAutoPlayNextEpisode(): Boolean {
+        return identityStorage.isAutoPlayNextEpisode()
+    }
+
+    /**
      * Consulta as categorias de TV ao vivo da lista especificada em 'get_live_categories'.
      * Exige um ID de lista não vazio e valida a autorização antes e após a requisição.
      */

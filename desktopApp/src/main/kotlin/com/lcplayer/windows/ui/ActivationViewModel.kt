@@ -45,7 +45,8 @@ enum class AppNavSection {
     HOME,
     LIVE_TV,
     VOD,
-    SERIES
+    SERIES,
+    SETTINGS
 }
 
 data class ActivationUiState(
@@ -53,6 +54,8 @@ data class ActivationUiState(
     val listSummaries: List<DeviceListSummary> = emptyList(),
     val selectedListId: String? = null,
     val primaryListId: String? = null,
+    val is24HourFormat: Boolean = true,
+    val autoPlayNextEpisode: Boolean = true,
     val isHomeActive: Boolean = false,
     val currentNavSection: AppNavSection = AppNavSection.HOME,
     val liveCategories: List<XtreamCategorySummary> = emptyList(),
@@ -210,9 +213,13 @@ class ActivationViewModel(
             try {
                 val creds = repository.getDeviceCredentials()
                 val savedPrimary = repository.getPrimaryListId()
+                val is24h = repository.is24HourFormat()
+                val autoPlay = repository.isAutoPlayNextEpisode()
                 _uiState.value = _uiState.value.copy(
                     credentials = creds,
                     primaryListId = savedPrimary,
+                    is24HourFormat = is24h,
+                    autoPlayNextEpisode = autoPlay,
                     isLoadingLocal = false,
                     storageErrorMessage = null,
                     isOnlineConfirmed = false
@@ -431,6 +438,39 @@ class ActivationViewModel(
             playingEpisode = episode,
             isPlayingSeriesEpisode = true
         )
+    }
+
+    /**
+     * Identifica e inicia automaticamente a reprodução do próximo episódio de série disponível, respeitando a ordem de temporadas e episódios.
+     */
+    fun playNextSeriesEpisode(seriesId: String, currentEpisodeId: String) {
+        if (!_uiState.value.autoPlayNextEpisode) {
+            stopPlayingSeriesEpisode()
+            return
+        }
+        val details = _uiState.value.seriesDetailsMap[seriesId] ?: return
+        val allEpisodes = mutableListOf<EpisodeItem>()
+        val sortedSeasons = details.seasons.sortedBy { it.seasonNumber }
+        for (season in sortedSeasons) {
+            val eps = details.episodesBySeason[season.seasonNumber]?.sortedBy { it.episodeNum } ?: emptyList()
+            allEpisodes.addAll(eps)
+        }
+
+        val currentIndex = allEpisodes.indexOfFirst { it.id == currentEpisodeId }
+        if (currentIndex != -1 && currentIndex < allEpisodes.size - 1) {
+            val nextEp = allEpisodes[currentIndex + 1]
+            startPlayingSeriesEpisode(nextEp)
+        } else {
+            stopPlayingSeriesEpisode()
+        }
+    }
+
+    /**
+     * Define a preferência de próximo episódio automático.
+     */
+    fun setAutoPlayNextEpisode(enabled: Boolean) {
+        repository.saveAutoPlayNextEpisode(enabled)
+        _uiState.value = _uiState.value.copy(autoPlayNextEpisode = enabled)
     }
 
     /**
@@ -2088,6 +2128,14 @@ class ActivationViewModel(
         val newPrimary = if (currentPrimary == listId) null else listId
         repository.savePrimaryListId(newPrimary)
         _uiState.value = _uiState.value.copy(primaryListId = newPrimary)
+    }
+
+    /**
+     * Define a preferência de formato de hora (True para 24h, False para 12h AM/PM).
+     */
+    fun setTimeFormat(is24h: Boolean) {
+        repository.saveTimeFormat(is24h)
+        _uiState.value = _uiState.value.copy(is24HourFormat = is24h)
     }
 
     /**

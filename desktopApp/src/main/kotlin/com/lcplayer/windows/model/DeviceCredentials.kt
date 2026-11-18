@@ -16,5 +16,7 @@ data class DeviceCredentials(
     val status: ActivationStatus = ActivationStatus.WAITING_ACTIVATION,
     val createdAt: Long = System.currentTimeMillis(),
     val lastCheckedAt: Long? = null,
-    val primaryListId: String? = null
+    val primaryListId: String? = null,
+    val is24HourFormat: Boolean = true,
+    val autoPlayNextEpisode: Boolean = true
 )

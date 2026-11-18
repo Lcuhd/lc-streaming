@@ -37,6 +37,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -59,6 +61,7 @@ import com.lcplayer.windows.ui.DeviceListsScreen
 import com.lcplayer.windows.ui.HomeScreen
 import com.lcplayer.windows.ui.LiveTvScreen
 import com.lcplayer.windows.ui.SeriesCatalogScreen
+import com.lcplayer.windows.ui.SettingsScreen
 import com.lcplayer.windows.ui.VodMoviesScreen
 import com.lcplayer.windows.ui.theme.LCPlayerTheme
 import com.lcplayer.windows.ui.theme.StatusErrorText
@@ -197,7 +200,7 @@ private fun FrameWindowScope.CustomTitleBar(
                     // Minimizar
                     IconButton(
                         onClick = { windowState.isMinimized = true },
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Remove,
@@ -216,7 +219,7 @@ private fun FrameWindowScope.CustomTitleBar(
                                 WindowPlacement.Maximized
                             }
                         },
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand)
                     ) {
                         Icon(
                             imageVector = Icons.Default.CropSquare,
@@ -229,7 +232,7 @@ private fun FrameWindowScope.CustomTitleBar(
                     // Fechar
                     IconButton(
                         onClick = onCloseRequest,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -332,7 +335,19 @@ private fun MainAppContent(
                         },
                         onLoadSessionProgress = { session ->
                             viewModel.getSessionProgress(session)
+                        },
+                        onPlayNextSeriesEpisode = { seriesId, epId ->
+                            viewModel.playNextSeriesEpisode(seriesId, epId)
                         }
+                    )
+                }
+                AppNavSection.SETTINGS -> {
+                    SettingsScreen(
+                        uiState = uiState,
+                        onOpenNavSection = onOpenNavSection,
+                        onReturnToLists = onReturnToListsFromHome,
+                        onSetTimeFormat = { is24h -> viewModel.setTimeFormat(is24h) },
+                        onSetAutoPlayNextEpisode = { enabled -> viewModel.setAutoPlayNextEpisode(enabled) }
                     )
                 }
                 else -> {

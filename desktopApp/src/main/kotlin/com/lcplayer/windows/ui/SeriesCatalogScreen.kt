@@ -169,6 +169,7 @@ fun SeriesCatalogScreen(
     onReturnToLists: () -> Unit,
     onSaveSessionProgress: ((session: PlaybackSessionIdentity, positionMs: Long, durationMs: Long, forceCompleted: Boolean, updatedAt: Long) -> Unit)? = null,
     onLoadSessionProgress: (suspend (session: PlaybackSessionIdentity) -> ContentProgressItem?)? = null,
+    onPlayNextSeriesEpisode: ((seriesId: String, currentEpisodeId: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showCredentialsModal by remember { mutableStateOf(false) }
@@ -294,6 +295,8 @@ fun SeriesCatalogScreen(
                 containerExtension = activeEpisodeToPlay.containerExtension ?: "mkv"
             )
 
+            val currentSeriesId = currentSelectedSeriesObj?.seriesId ?: seriesDetailsObj?.seriesId ?: episodeSessionIdentity.contentId
+
             ComposeVlcVodPlayer(
                 movie = episodeMovieAdapter,
                 details = episodeDetailsAdapter,
@@ -309,6 +312,9 @@ fun SeriesCatalogScreen(
                 },
                 onLoadSessionProgress = { session ->
                     onLoadSessionProgress?.invoke(session)
+                },
+                onMediaFinishedAndPlayNext = {
+                    onPlayNextSeriesEpisode?.invoke(currentSeriesId, activeEpisodeToPlay.id)
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -349,7 +355,7 @@ fun SeriesCatalogScreen(
                                         onRefreshCategories()
                                     }
                                 }
-                                TvSideNavItem.SETTINGS -> showCredentialsModal = true
+                                TvSideNavItem.SETTINGS -> onOpenNavSection(AppNavSection.SETTINGS)
                             }
                         }
                     )

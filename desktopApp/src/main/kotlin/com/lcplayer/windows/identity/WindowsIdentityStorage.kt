@@ -111,6 +111,46 @@ class WindowsIdentityStorage(
         return getOrInitializeCredentials().primaryListId
     }
 
+    /**
+     * Salva a preferência de formato de hora.
+     */
+    fun saveTimeFormat(is24h: Boolean): DeviceCredentials {
+        ensureStorageDirectoryExists()
+        return executeWithFileLock {
+            val current = getOrInitializeCredentialsInternal()
+            val updated = current.copy(is24HourFormat = is24h)
+            saveCredentialsAtomicInternal(updated)
+            updated
+        }
+    }
+
+    /**
+     * Retorna a preferência de formato de hora.
+     */
+    fun is24HourFormat(): Boolean {
+        return getOrInitializeCredentials().is24HourFormat
+    }
+
+    /**
+     * Salva a preferência de próximo episódio automático.
+     */
+    fun saveAutoPlayNextEpisode(enabled: Boolean): DeviceCredentials {
+        ensureStorageDirectoryExists()
+        return executeWithFileLock {
+            val current = getOrInitializeCredentialsInternal()
+            val updated = current.copy(autoPlayNextEpisode = enabled)
+            saveCredentialsAtomicInternal(updated)
+            updated
+        }
+    }
+
+    /**
+     * Retorna a preferência de próximo episódio automático.
+     */
+    fun isAutoPlayNextEpisode(): Boolean {
+        return getOrInitializeCredentials().autoPlayNextEpisode
+    }
+
     private fun getOrInitializeCredentialsInternal(): DeviceCredentials {
         return if (identityFile.exists()) {
             loadExistingCredentialsInternal()
@@ -196,13 +236,27 @@ class WindowsIdentityStorage(
         val status = ActivationStatus.entries.firstOrNull { it.name.equals(statusStr, ignoreCase = true) }
             ?: throw IdentityCorruptedException("Valor do campo 'status' não reconhecido: $statusStr")
 
+        val is24HourFormat = if (jsonObject.has("is_24h_format") && !jsonObject.isNull("is_24h_format")) {
+            jsonObject.optBoolean("is_24h_format", true)
+        } else {
+            true
+        }
+
+        val autoPlayNextEpisode = if (jsonObject.has("auto_play_next_episode") && !jsonObject.isNull("auto_play_next_episode")) {
+            jsonObject.optBoolean("auto_play_next_episode", true)
+        } else {
+            true
+        }
+
         return DeviceCredentials(
             deviceId = deviceId,
             key = key,
             status = status,
             createdAt = createdAt,
             lastCheckedAt = lastCheckedAt,
-            primaryListId = primaryListId
+            primaryListId = primaryListId,
+            is24HourFormat = is24HourFormat,
+            autoPlayNextEpisode = autoPlayNextEpisode
         )
     }
 
@@ -260,6 +314,8 @@ class WindowsIdentityStorage(
             put("created_at", credentials.createdAt)
             put("last_checked_at", credentials.lastCheckedAt ?: JSONObject.NULL)
             put("primary_list_id", credentials.primaryListId ?: JSONObject.NULL)
+            put("is_24h_format", credentials.is24HourFormat)
+            put("auto_play_next_episode", credentials.autoPlayNextEpisode)
         }
 
         val jsonString = jsonObject.toString(2)
