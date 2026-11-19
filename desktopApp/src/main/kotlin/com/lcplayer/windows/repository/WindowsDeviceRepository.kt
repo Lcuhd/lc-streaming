@@ -1,6 +1,7 @@
 package com.lcplayer.windows.repository
 
 import com.lcplayer.windows.identity.WindowsContentProgressStorage
+import com.lcplayer.windows.identity.WindowsFavoritesStorage
 import com.lcplayer.windows.identity.WindowsIdentityStorage
 import com.lcplayer.windows.model.ActivationStatus
 import com.lcplayer.windows.model.ContentProgressItem
@@ -12,6 +13,8 @@ import com.lcplayer.windows.model.LiveCategoriesResult
 import com.lcplayer.windows.model.ProgressContentType
 import com.lcplayer.windows.model.LiveStreamsResult
 import com.lcplayer.windows.model.SeriesCategoriesResult
+import com.lcplayer.windows.model.FavoriteContentType
+import com.lcplayer.windows.model.FavoriteItem
 import com.lcplayer.windows.model.SeriesDetailsResult
 import com.lcplayer.windows.model.SeriesStreamsResult
 import com.lcplayer.windows.model.ShortEpgFetchResult
@@ -86,6 +89,26 @@ open class WindowsDeviceRepository(
     private val xtreamSeriesClient: XtreamSeriesClient = XtreamSeriesClient(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
+
+    internal fun getIdentityStorageInternal(): WindowsIdentityStorage = identityStorage
+
+    private val favoritesStorage: WindowsFavoritesStorage = WindowsFavoritesStorage()
+
+    suspend fun addFavorite(listId: String, contentType: FavoriteContentType, contentId: String): FavoriteItem = withContext(ioDispatcher) {
+        favoritesStorage.addFavorite(listId, contentType, contentId)
+    }
+
+    suspend fun removeFavorite(listId: String, contentType: FavoriteContentType, contentId: String): Boolean = withContext(ioDispatcher) {
+        favoritesStorage.removeFavorite(listId, contentType, contentId)
+    }
+
+    suspend fun isFavorite(listId: String, contentType: FavoriteContentType, contentId: String): Boolean = withContext(ioDispatcher) {
+        favoritesStorage.isFavorite(listId, contentType, contentId)
+    }
+
+    suspend fun getFavoritesForList(listId: String): List<FavoriteItem> = withContext(ioDispatcher) {
+        favoritesStorage.getFavoritesForList(listId)
+    }
 
     // Armazenamento de listas em memória restrito à camada de dados
     @Volatile

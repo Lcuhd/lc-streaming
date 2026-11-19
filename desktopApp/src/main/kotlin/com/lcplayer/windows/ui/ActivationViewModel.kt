@@ -26,6 +26,8 @@ import com.lcplayer.windows.model.VodDetailsResult
 import com.lcplayer.windows.model.VodMovie
 import com.lcplayer.windows.model.VodStreamsResult
 import com.lcplayer.windows.model.XtreamCategorySummary
+import com.lcplayer.windows.model.FavoriteContentType
+import com.lcplayer.windows.model.FavoriteItem
 import com.lcplayer.windows.repository.DeviceCheckResult
 import com.lcplayer.windows.repository.WindowsDeviceRepository
 import kotlinx.coroutines.CoroutineDispatcher
@@ -132,8 +134,18 @@ data class ActivationUiState(
     val refreshNoticeId: Long = 0L,
     val storageErrorMessage: String? = null,
     val networkErrorMessage: String? = null,
-    val listErrorMessage: String? = null
-)
+    val listErrorMessage: String? = null,
+    val favoritesList: List<FavoriteItem> = emptyList()
+) {
+    val filteredLiveCategories: List<XtreamCategorySummary>
+        get() = listOf(XtreamCategorySummary(id = "__VIRTUAL_FAVORITES__", name = "Favoritos")) + liveCategories
+
+    val filteredAllLiveStreams: List<LiveStreamChannelSummary>
+        get() = allLiveStreams
+
+    val filteredLiveStreamsMap: Map<String, List<LiveStreamChannelSummary>>
+        get() = liveStreamsMap
+}
 
 class ActivationViewModel(
     private val repository: WindowsDeviceRepository,
@@ -143,6 +155,20 @@ class ActivationViewModel(
 
     private val _uiState = MutableStateFlow(ActivationUiState())
     val uiState: StateFlow<ActivationUiState> = _uiState.asStateFlow()
+
+    internal fun loadCredentialsSync() {
+        val storage = repository.getIdentityStorageInternal()
+        val creds = storage.getOrInitializeCredentials()
+        val savedPrimary = storage.getPrimaryListId()
+        val is24h = storage.is24HourFormat()
+        val autoPlay = storage.isAutoPlayNextEpisode()
+        _uiState.value = _uiState.value.copy(
+            credentials = creds,
+            primaryListId = savedPrimary,
+            is24HourFormat = is24h,
+            autoPlayNextEpisode = autoPlay
+        )
+    }
 
     // Cache em memória de EPG por streamId (válido por 15 minutos)
     private val epgCache = ConcurrentHashMap<String, Pair<Long, ShortEpgState>>()
@@ -482,6 +508,29 @@ class ActivationViewModel(
             playingEpisode = null,
             isFullscreen = false
         )
+    }
+
+    fun loadFavoritesForList(listId: String) {
+        if (listId.isBlank()) return
+        scope.launch(ioDispatcher) {
+            val favs = repository.getFavoritesForList(listId)
+            _uiState.value = _uiState.value.copy(favoritesList = favs)
+        }
+    }
+
+    fun toggleFavoriteLiveChannel(streamId: String) {
+        val listId = _uiState.value.selectedListId ?: return
+        if (listId.isBlank() || streamId.isBlank()) return
+        scope.launch(ioDispatcher) {
+            val isFav = repository.isFavorite(listId, FavoriteContentType.LIVE_TV, streamId)
+            if (isFav) {
+                repository.removeFavorite(listId, FavoriteContentType.LIVE_TV, streamId)
+            } else {
+                repository.addFavorite(listId, FavoriteContentType.LIVE_TV, streamId)
+            }
+            val updated = repository.getFavoritesForList(listId)
+            _uiState.value = _uiState.value.copy(favoritesList = updated)
+        }
     }
 
     /**
@@ -1984,6 +2033,30 @@ class ActivationViewModel(
      * Atualiza o selectedStreamId para o primeiro canal da nova categoria (se já disponível em cache).
      */
     fun selectLiveCategory(categoryId: String) {
+        val virtualFavoritesCatId = "__VIRTUAL_FAVORITES__"
+        if (categoryId == virtualFavoritesCatId) {
+            val favoriteIds = _uiState.value.favoritesList
+                .filter { it.contentType == FavoriteContentType.LIVE_TV && it.listId == _uiState.value.selectedListId }
+                .map { it.contentId }
+                .toSet()
+            val allAvailable = if (_uiState.value.hasLoadedAllLiveStreams) {
+                _uiState.value.filteredAllLiveStreams
+            } else {
+                _uiState.value.filteredLiveStreamsMap.values.flatten().distinctBy { it.streamId }
+            }
+            val favChannels = allAvailable.filter { it.streamId in favoriteIds }
+            val newSelectedStreamId = favChannels.firstOrNull()?.streamId
+
+            _uiState.value = _uiState.value.copy(
+                selectedLiveCategoryId = categoryId,
+                selectedStreamId = newSelectedStreamId
+            )
+            if (!_uiState.value.hasLoadedAllLiveStreams && !_uiState.value.isLoadingAllLiveStreams) {
+                loadAllLiveStreamsForSelectedList(false)
+            }
+            return
+        }
+
         val catObj = _uiState.value.liveCategories.firstOrNull { it.id == categoryId }
         if (catObj != null) {
             val cachedChannels = _uiState.value.liveStreamsMap[categoryId]
@@ -2057,6 +2130,7 @@ class ActivationViewModel(
                 seriesDetailsCache.clear()
                 epgFetchJob?.cancel()
             }
+            loadFavoritesForList(listId)
             _uiState.value = _uiState.value.copy(
                 selectedListId = listId,
                 isHomeActive = true,
@@ -2322,6 +2396,9 @@ class ActivationViewModel(
                     listErrorMessage = checkResult.listErrorMessage,
                     isFullscreen = if (listChangedOrRemoved) false else _uiState.value.isFullscreen
                 )
+                if (nextSelectedId != null) {
+                    loadFavoritesForList(nextSelectedId)
+                }
                 true
             }
             is DeviceCheckResult.Error -> {

@@ -285,7 +285,8 @@ private fun MainAppContent(
                         onLoadAllLiveStreams = onLoadAllLiveStreams,
                         onResolvePlaybackUrl = onResolvePlaybackUrl,
                         onToggleFullscreen = onToggleFullscreen,
-                        onReturnToLists = onReturnToListsFromHome
+                        onReturnToLists = onReturnToListsFromHome,
+                        onToggleFavorite = { streamId -> viewModel.toggleFavoriteLiveChannel(streamId) }
                     )
                 }
                 AppNavSection.VOD -> {

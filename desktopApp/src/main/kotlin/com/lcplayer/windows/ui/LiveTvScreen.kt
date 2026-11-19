@@ -29,6 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
@@ -65,6 +67,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lcplayer.windows.model.FavoriteContentType
+import com.lcplayer.windows.model.FavoriteItem
 import com.lcplayer.windows.model.LiveStreamChannelSummary
 import com.lcplayer.windows.model.ShortEpgState
 import com.lcplayer.windows.model.XtreamCategorySummary
@@ -95,6 +99,7 @@ fun LiveTvScreen(
     onResolvePlaybackUrl: suspend (String, String) -> String?,
     onToggleFullscreen: () -> Unit,
     onReturnToLists: () -> Unit,
+    onToggleFavorite: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showCredentialsModal by remember { mutableStateOf(false) }
@@ -104,17 +109,20 @@ fun LiveTvScreen(
     val isFullscreen = uiState.isFullscreen
 
     val activeListSummary = uiState.listSummaries.firstOrNull { it.id == uiState.selectedListId }
-    val selectedCategoryObj = uiState.liveCategories.firstOrNull { it.id == uiState.selectedLiveCategoryId }
+    val virtualFavoritesCatId = "__VIRTUAL_FAVORITES__"
+    val selectedCategoryObj = uiState.filteredLiveCategories.firstOrNull { it.id == uiState.selectedLiveCategoryId }
     val currentCatId = selectedCategoryObj?.id
 
-    val hasChannelsInMap = currentCatId != null && uiState.liveStreamsMap.containsKey(currentCatId)
-    val isCategoryLoading = currentCatId != null && uiState.loadingStreamCategoryIds.contains(currentCatId)
-    val hasCategoryError = currentCatId != null && uiState.liveStreamsErrorMap.containsKey(currentCatId)
+    val hasChannelsInMap = currentCatId != null && (currentCatId == virtualFavoritesCatId || uiState.filteredLiveStreamsMap.containsKey(currentCatId))
+    val isCategoryLoading = currentCatId != null && currentCatId != virtualFavoritesCatId && uiState.loadingStreamCategoryIds.contains(currentCatId)
+    val hasCategoryError = currentCatId != null && currentCatId != virtualFavoritesCatId && uiState.liveStreamsErrorMap.containsKey(currentCatId)
 
     // Carregamento automático de canais por categoria selecionada (quando não está pesquisando)
     LaunchedEffect(currentCatId, hasChannelsInMap, isCategoryLoading, hasCategoryError) {
-        if (currentCatId != null && !hasChannelsInMap && !isCategoryLoading && !hasCategoryError) {
+        if (currentCatId != null && currentCatId != virtualFavoritesCatId && !hasChannelsInMap && !isCategoryLoading && !hasCategoryError) {
             onSelectCategory(currentCatId)
+        } else if (currentCatId == virtualFavoritesCatId && !uiState.hasLoadedAllLiveStreams && !uiState.isLoadingAllLiveStreams) {
+            onLoadAllLiveStreams(false)
         }
     }
 
@@ -139,16 +147,28 @@ fun LiveTvScreen(
     }
 
     // Resolve os canais a exibir: se a pesquisa global estiver ativa (2+ caracteres), busca em todos os canais do catálogo global;
-    // caso contrário (0 ou 1 caractere), exibe estritamente os canais da categoria ativamente selecionada.
+    // se for favoritos, exibe os canais favoritados da lista ativa;
+    // caso contrário, exibe estritamente os canais da categoria ativamente selecionada.
     val rawDisplayChannels = if (isGlobalSearchActive) {
         if (uiState.hasLoadedAllLiveStreams) {
-            uiState.allLiveStreams
+            uiState.filteredAllLiveStreams
         } else {
-            uiState.liveStreamsMap.values.flatten().distinctBy { it.streamId }
+            uiState.filteredLiveStreamsMap.values.flatten().distinctBy { it.streamId }
         }
+    } else if (uiState.selectedLiveCategoryId == virtualFavoritesCatId) {
+        val favoriteIds = uiState.favoritesList
+            .filter { it.contentType == FavoriteContentType.LIVE_TV && it.listId == uiState.selectedListId }
+            .map { it.contentId }
+            .toSet()
+        val allAvailable = if (uiState.hasLoadedAllLiveStreams) {
+            uiState.filteredAllLiveStreams
+        } else {
+            uiState.filteredLiveStreamsMap.values.flatten().distinctBy { it.streamId }
+        }
+        allAvailable.filter { it.streamId in favoriteIds }
     } else {
         uiState.selectedLiveCategoryId?.let { catId ->
-            uiState.liveStreamsMap[catId]
+            uiState.filteredLiveStreamsMap[catId]
         } ?: emptyList()
     }
 
@@ -316,7 +336,7 @@ fun LiveTvScreen(
                                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                                 ) {
                                     CategoryListPanel(
-                                        categories = uiState.liveCategories,
+                                        categories = uiState.filteredLiveCategories,
                                         selectedCategoryId = uiState.selectedLiveCategoryId,
                                         isLoading = uiState.isLoadingLiveCategories,
                                         errorMessage = uiState.liveCategoriesErrorMessage,
@@ -329,7 +349,7 @@ fun LiveTvScreen(
 
                                     ChannelListPanel(
                                         selectedCategory = selectedCategoryObj,
-                                        categoriesList = uiState.liveCategories,
+                                        categoriesList = uiState.filteredLiveCategories,
                                         rawChannels = rawDisplayChannels,
                                         filteredChannels = filteredDisplayChannels,
                                         isLoading = if (isGlobalSearchActive) uiState.isLoadingAllLiveStreams else isCategoryLoading,
@@ -348,6 +368,9 @@ fun LiveTvScreen(
                                                 }
                                             }
                                         },
+                                        favoritesList = uiState.favoritesList,
+                                        selectedListId = uiState.selectedListId,
+                                        onToggleFavorite = onToggleFavorite,
                                         modifier = Modifier
                                             .width(340.dp)
                                             .fillMaxHeight()
@@ -372,7 +395,7 @@ fun LiveTvScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     CategoryListPanel(
-                                        categories = uiState.liveCategories,
+                                        categories = uiState.filteredLiveCategories,
                                         selectedCategoryId = uiState.selectedLiveCategoryId,
                                         isLoading = uiState.isLoadingLiveCategories,
                                         errorMessage = uiState.liveCategoriesErrorMessage,
@@ -385,7 +408,7 @@ fun LiveTvScreen(
 
                                     ChannelListPanel(
                                         selectedCategory = selectedCategoryObj,
-                                        categoriesList = uiState.liveCategories,
+                                        categoriesList = uiState.filteredLiveCategories,
                                         rawChannels = rawDisplayChannels,
                                         filteredChannels = filteredDisplayChannels,
                                         isLoading = if (isGlobalSearchActive) uiState.isLoadingAllLiveStreams else isCategoryLoading,
@@ -404,6 +427,9 @@ fun LiveTvScreen(
                                                 }
                                             }
                                         },
+                                        favoritesList = uiState.favoritesList,
+                                        selectedListId = uiState.selectedListId,
+                                        onToggleFavorite = onToggleFavorite,
                                         modifier = Modifier
                                             .weight(0.36f)
                                             .fillMaxHeight()
@@ -707,6 +733,9 @@ private fun ChannelListPanel(
     searchQuery: String,
     onSelectChannel: (String) -> Unit,
     onRetryStreams: () -> Unit,
+    favoritesList: List<FavoriteItem>,
+    selectedListId: String?,
+    onToggleFavorite: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -994,13 +1023,36 @@ private fun ChannelListPanel(
                                         }
                                     }
 
-                                    if (isSelected) {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = "Selecionado",
-                                            tint = TvSecondaryBlue,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                    val isFav = favoritesList.any {
+                                        it.contentType == FavoriteContentType.LIVE_TV &&
+                                                it.contentId == channel.streamId &&
+                                                it.listId == selectedListId
+                                    }
+
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        IconButton(
+                                            onClick = { onToggleFavorite(channel.streamId) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                                contentDescription = if (isFav) "Desfavoritar" else "Favoritar",
+                                                tint = if (isFav) Color.Red else TvTextSecondary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Selecionado",
+                                                tint = TvSecondaryBlue,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
