@@ -334,6 +334,7 @@ fun VodMoviesScreen(
                             listTitle = activeListSummary?.title ?: "LC Player",
                             sourceName = activeListSummary?.sourceName ?: "Servidor",
                             isConnected = uiState.isOnlineConfirmed,
+                            is24HourFormat = uiState.is24HourFormat,
                             onReturnToLists = onReturnToLists,
                             onShowDeviceCredentials = { showCredentialsModal = true }
                         )

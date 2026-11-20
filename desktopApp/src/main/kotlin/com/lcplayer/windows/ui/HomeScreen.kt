@@ -351,6 +351,7 @@ fun HomeScreen(
                     listTitle = activeListSummary?.title ?: "LC Player",
                     sourceName = activeListSummary?.sourceName ?: "Servidor",
                     isConnected = uiState.isOnlineConfirmed,
+                    is24HourFormat = uiState.is24HourFormat,
                     onReturnToLists = onReturnToLists,
                     onShowDeviceCredentials = { showCredentialsModal = true }
                 )
@@ -880,15 +881,16 @@ internal fun CompactCategoriesHeaderBar(
     listTitle: String,
     sourceName: String,
     isConnected: Boolean,
+    is24HourFormat: Boolean,
     onReturnToLists: () -> Unit,
     onShowDeviceCredentials: () -> Unit
 ) {
     var currentTimeText by remember { mutableStateOf("") }
     var currentDateText by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(is24HourFormat) {
         val dateFormat = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
-        val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+        val timeFormat = SimpleDateFormat(if (is24HourFormat) "HH:mm:ss" else "hh:mm:ss a", Locale.US)
         while (isActive) {
             val now = Date()
             currentTimeText = timeFormat.format(now)
