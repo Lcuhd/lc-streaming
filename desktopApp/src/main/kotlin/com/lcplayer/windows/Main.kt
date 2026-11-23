@@ -145,6 +145,13 @@ fun main() = application {
                         onResolvePlaybackUrl = { streamId, ext -> viewModel.resolveLiveStreamPlaybackUrl(streamId, ext) },
                         onToggleFullscreen = { viewModel.toggleFullscreen() }
                     )
+
+                    if (uiState.isPromptingPinForPlayback) {
+                        com.lcplayer.windows.ui.ParentalPlaybackPromptDialog(
+                            onVerifyPin = { pin -> viewModel.verifyPinForProtectedPlayback(pin) },
+                            onCancel = { viewModel.cancelProtectedPlaybackPrompt() }
+                        )
+                    }
                 }
             }
         }
@@ -348,7 +355,13 @@ private fun MainAppContent(
                         onOpenNavSection = onOpenNavSection,
                         onReturnToLists = onReturnToListsFromHome,
                         onSetTimeFormat = { is24h -> viewModel.setTimeFormat(is24h) },
-                        onSetAutoPlayNextEpisode = { enabled -> viewModel.setAutoPlayNextEpisode(enabled) }
+                        onSetAutoPlayNextEpisode = { enabled -> viewModel.setAutoPlayNextEpisode(enabled) },
+                        onSetParentalPin = { pin -> viewModel.setParentalPin(pin) },
+                        onVerifyParentalPin = { pin -> viewModel.unlockSettingsSession(pin) },
+                        onChangeParentalPin = { old, new -> viewModel.changeParentalPin(old, new) },
+                        onSetParentalControlEnabled = { enabled -> viewModel.setParentalControlEnabled(enabled) },
+                        onToggleProtectedContentKey = { key -> viewModel.toggleProtectedContentKey(key) },
+                        onLoadParentalCategories = { viewModel.loadParentalCategoriesIfNeeded() }
                     )
                 }
                 else -> {

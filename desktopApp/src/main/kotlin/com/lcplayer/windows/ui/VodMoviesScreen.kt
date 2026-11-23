@@ -171,10 +171,10 @@ fun VodMoviesScreen(
     var infoNoticeMessage by remember { mutableStateOf<String?>(null) }
 
     val activeListSummary = uiState.listSummaries.firstOrNull { it.id == uiState.selectedListId }
-    val selectedCategoryObj = uiState.vodCategories.firstOrNull { it.id == uiState.selectedVodCategoryId }
+    val selectedCategoryObj = uiState.filteredVodCategories.firstOrNull { it.id == uiState.selectedVodCategoryId }
     val currentCatId = selectedCategoryObj?.id
 
-    val hasMoviesInMap = currentCatId != null && uiState.vodStreamsMap.containsKey(currentCatId)
+    val hasMoviesInMap = currentCatId != null && uiState.filteredVodStreamsMap.containsKey(currentCatId)
     val isCategoryLoading = currentCatId != null && uiState.loadingVodCategoryIds.contains(currentCatId)
     val hasCategoryError = currentCatId != null && uiState.vodStreamsErrorMap.containsKey(currentCatId)
 
@@ -208,13 +208,13 @@ fun VodMoviesScreen(
     // Resolve os filmes a exibir
     val rawDisplayMovies = if (isGlobalSearchActive) {
         if (uiState.hasLoadedAllVodStreams) {
-            uiState.allVodStreams
+            uiState.filteredAllVodStreams
         } else {
-            uiState.vodStreamsMap.values.flatten().distinctBy { it.streamId }
+            uiState.filteredVodStreamsMap.values.flatten().distinctBy { it.streamId }
         }
     } else {
         uiState.selectedVodCategoryId?.let { catId ->
-            uiState.vodStreamsMap[catId]
+            uiState.filteredVodStreamsMap[catId]
         } ?: emptyList()
     }
 
@@ -452,7 +452,7 @@ fun VodMoviesScreen(
                                 ) {
                                     // Coluna 1: Categorias VOD
                                     VodCategoryListPanel(
-                                        categories = uiState.vodCategories,
+                                        categories = uiState.filteredVodCategories,
                                         selectedCategoryId = uiState.selectedVodCategoryId,
                                         isLoading = uiState.isLoadingVodCategories,
                                         errorMessage = uiState.vodCategoriesErrorMessage,

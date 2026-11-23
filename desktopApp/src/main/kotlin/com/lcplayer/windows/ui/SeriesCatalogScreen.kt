@@ -177,10 +177,10 @@ fun SeriesCatalogScreen(
     var infoNoticeMessage by remember { mutableStateOf<String?>(null) }
 
     val activeListSummary = uiState.listSummaries.firstOrNull { it.id == uiState.selectedListId }
-    val selectedCategoryObj = uiState.seriesCategories.firstOrNull { it.id == uiState.selectedSeriesCategoryId }
+    val selectedCategoryObj = uiState.filteredSeriesCategories.firstOrNull { it.id == uiState.selectedSeriesCategoryId }
     val currentCatId = selectedCategoryObj?.id
 
-    val hasSeriesInMap = currentCatId != null && uiState.seriesStreamsMap.containsKey(currentCatId)
+    val hasSeriesInMap = currentCatId != null && uiState.filteredSeriesStreamsMap.containsKey(currentCatId)
     val isCategoryLoading = currentCatId != null && uiState.loadingSeriesCategoryIds.contains(currentCatId)
     val hasCategoryError = currentCatId != null && uiState.seriesStreamsErrorMap.containsKey(currentCatId)
 
@@ -216,13 +216,13 @@ fun SeriesCatalogScreen(
     // Resolve as séries a exibir
     val rawDisplaySeries = if (isGlobalSearchActive) {
         if (uiState.hasLoadedAllSeriesStreams) {
-            uiState.allSeriesStreams
+            uiState.filteredAllSeriesStreams
         } else {
-            uiState.seriesStreamsMap.values.flatten().distinctBy { it.seriesId }
+            uiState.filteredSeriesStreamsMap.values.flatten().distinctBy { it.seriesId }
         }
     } else {
         uiState.selectedSeriesCategoryId?.let { catId ->
-            uiState.seriesStreamsMap[catId]
+            uiState.filteredSeriesStreamsMap[catId]
         } ?: emptyList()
     }
 
@@ -504,7 +504,7 @@ fun SeriesCatalogScreen(
                                 ) {
                                     // Coluna 1: Categorias de Séries
                                     SeriesCategoryListPanel(
-                                        categories = uiState.seriesCategories,
+                                        categories = uiState.filteredSeriesCategories,
                                         selectedCategoryId = uiState.selectedSeriesCategoryId,
                                         isLoading = uiState.isLoadingSeriesCategories,
                                         errorMessage = uiState.seriesCategoriesErrorMessage,

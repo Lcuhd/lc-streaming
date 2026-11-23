@@ -30,6 +30,7 @@ import com.lcplayer.windows.model.FavoriteContentType
 import com.lcplayer.windows.model.FavoriteItem
 import com.lcplayer.windows.repository.DeviceCheckResult
 import com.lcplayer.windows.repository.WindowsDeviceRepository
+import com.lcplayer.windows.security.*
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -135,16 +136,184 @@ data class ActivationUiState(
     val storageErrorMessage: String? = null,
     val networkErrorMessage: String? = null,
     val listErrorMessage: String? = null,
+    val parentalControlEnabled: Boolean = false,
+    val protectedContentKeys: List<String> = emptyList(),
+    val isSettingsUnlocked: Boolean = false,
+    val isContentUnlocked: Boolean = false,
+    val isPromptingPinForPlayback: Boolean = false,
+    val pendingProtectedAction: (() -> Unit)? = null,
     val favoritesList: List<FavoriteItem> = emptyList()
 ) {
+    val parentalPinConfigured: Boolean get() = credentials?.parentalPinHash != null
+
+    private fun isProtected(contentType: String, categoryId: String?, itemId: String?): Boolean {
+        if (!parentalControlEnabled || isContentUnlocked) return false
+        val keys = protectedContentKeys
+        if (keys.isEmpty()) return false
+        val lId = selectedListId?.trim().orEmpty()
+        val catId = categoryId?.trim()
+        val id = itemId?.trim()
+
+        for (k in keys) {
+            if (!catId.isNullOrBlank() && ParentalProtectionUtils.matchesProtectedKey(k, lId, contentType, "category", catId)) {
+                return true
+            }
+            if (!id.isNullOrBlank() && ParentalProtectionUtils.matchesProtectedKey(k, lId, contentType, "item", id)) {
+                return true
+            }
+        }
+        return false
+    }
+
     val filteredLiveCategories: List<XtreamCategorySummary>
-        get() = listOf(XtreamCategorySummary(id = "__VIRTUAL_FAVORITES__", name = "Favoritos")) + liveCategories
+        get() {
+            val favCategory = XtreamCategorySummary(
+                id = "__VIRTUAL_FAVORITES__",
+                name = "Favoritos"
+            )
+            val base = listOf(favCategory) + liveCategories
+            if (!parentalControlEnabled || isContentUnlocked) return base
+            return base.filter { cat -> cat.id == "__VIRTUAL_FAVORITES__" || !isProtected("live", cat.id, null) }
+        }
 
     val filteredAllLiveStreams: List<LiveStreamChannelSummary>
-        get() = allLiveStreams
+        get() {
+            if (!parentalControlEnabled || isContentUnlocked) return allLiveStreams
+            return allLiveStreams.filter { ch -> !isProtected("live", ch.categoryId, ch.streamId) }
+        }
+
+    val filteredVodCategories: List<XtreamCategorySummary>
+        get() {
+            if (!parentalControlEnabled || isContentUnlocked) return vodCategories
+            return vodCategories.filter { cat -> !isProtected("vod", cat.id, null) }
+        }
+
+    val filteredAllVodStreams: List<VodMovie>
+        get() {
+            if (!parentalControlEnabled || isContentUnlocked) return allVodStreams
+            return allVodStreams.filter { m -> !isProtected("vod", m.categoryId, m.streamId) }
+        }
+
+    val filteredSeriesCategories: List<XtreamCategorySummary>
+        get() {
+            if (!parentalControlEnabled || isContentUnlocked) return seriesCategories
+            return seriesCategories.filter { cat -> !isProtected("series", cat.id, null) }
+        }
+
+    val filteredAllSeriesStreams: List<SeriesItem>
+        get() {
+            if (!parentalControlEnabled || isContentUnlocked) return allSeriesStreams
+            return allSeriesStreams.filter { s -> !isProtected("series", s.categoryId, s.seriesId) }
+        }
+
+    /**
+     * Identifica se existe alguma categoria protegida do tipo e lista ativos.
+     * Para entradas antigas de formato reduzido, adota interpretacao conservadora:
+     * uma categoria desconhecida nao deve ser exposta na Home.
+     */
+    private fun hasProtectedCategoryKey(contentType: String): Boolean {
+        val listId = selectedListId?.trim().orEmpty()
+        return protectedContentKeys.any { key ->
+            val segments = key.trim().split(":")
+            when {
+                segments.size >= 4 ->
+                    (segments[0].isBlank() || segments[0] == listId) &&
+                    (segments[1].isBlank() || segments[1] == contentType) &&
+                    (segments[2].isBlank() || segments[2] == "category")
+                segments.size == 2 -> segments[0].isBlank() || segments[0] == contentType
+                segments.size == 1 -> segments[0].isNotBlank()
+                else -> false
+            }
+        }
+    }
+
+    /**
+     * Resolve a categoria por dados JA carregados, sem requisitar catalogo inteiro.
+     * Inclui a categoria informada no item e a pasta de origem do cache.
+     */
+    private fun cachedCategoriesForProgress(contentType: String, contentId: String): Set<String> {
+        val categories = mutableSetOf<String>()
+        when (contentType) {
+            "vod" -> {
+                allVodStreams.forEach { movie ->
+                    if (movie.streamId == contentId) {
+                        movie.categoryId?.takeIf { it.isNotBlank() }?.let { categories.add(it) }
+                    }
+                }
+                vodStreamsMap.forEach { (categoryId, movies) ->
+                    movies.forEach { movie ->
+                        if (movie.streamId == contentId) {
+                            if (categoryId.isNotBlank()) categories.add(categoryId)
+                            movie.categoryId?.takeIf { it.isNotBlank() }?.let { categories.add(it) }
+                        }
+                    }
+                }
+            }
+            "series" -> {
+                allSeriesStreams.forEach { series ->
+                    if (series.seriesId == contentId) {
+                        series.categoryId?.takeIf { it.isNotBlank() }?.let { categories.add(it) }
+                    }
+                }
+                seriesStreamsMap.forEach { (categoryId, seriesList) ->
+                    seriesList.forEach { series ->
+                        if (series.seriesId == contentId) {
+                            if (categoryId.isNotBlank()) categories.add(categoryId)
+                            series.categoryId?.takeIf { it.isNotBlank() }?.let { categories.add(it) }
+                        }
+                    }
+                }
+            }
+        }
+        return categories
+    }
+
+    val filteredContinueWatchingList: List<ContinueWatchingItem>
+        get() {
+            if (!parentalControlEnabled || isContentUnlocked) return continueWatchingList
+            return continueWatchingList.filter { item ->
+                val progress = item.progressItem
+                val contentType = when (progress.contentType) {
+                    ProgressContentType.VOD -> "vod"
+                    ProgressContentType.SERIES -> "series"
+                }
+                if (progress.listId != selectedListId || isProtected(contentType, null, progress.contentId)) {
+                    return@filter false
+                }
+                val categories = cachedCategoriesForProgress(contentType, progress.contentId)
+                if (categories.isEmpty()) {
+                    // Sem categoria confiavel: ocultar somente se ha categorias protegidas
+                    // neste tipo/lista. Nao altera nem apaga o historico persistido.
+                    !hasProtectedCategoryKey(contentType)
+                } else {
+                    categories.none { categoryId -> isProtected(contentType, categoryId, progress.contentId) }
+                }
+            }
+        }
 
     val filteredLiveStreamsMap: Map<String, List<LiveStreamChannelSummary>>
-        get() = liveStreamsMap
+        get() {
+            if (!parentalControlEnabled || isContentUnlocked) return liveStreamsMap
+            return liveStreamsMap.mapValues { (catId, list) ->
+                list.filter { ch -> !isProtected("live", catId.takeIf { it.isNotBlank() } ?: ch.categoryId, ch.streamId) }
+            }
+        }
+
+    val filteredVodStreamsMap: Map<String, List<VodMovie>>
+        get() {
+            if (!parentalControlEnabled || isContentUnlocked) return vodStreamsMap
+            return vodStreamsMap.mapValues { (catId, list) ->
+                list.filter { m -> !isProtected("vod", catId.takeIf { it.isNotBlank() } ?: m.categoryId, m.streamId) }
+            }
+        }
+
+    val filteredSeriesStreamsMap: Map<String, List<SeriesItem>>
+        get() {
+            if (!parentalControlEnabled || isContentUnlocked) return seriesStreamsMap
+            return seriesStreamsMap.mapValues { (catId, list) ->
+                list.filter { s -> !isProtected("series", catId.takeIf { it.isNotBlank() } ?: s.categoryId, s.seriesId) }
+            }
+        }
 }
 
 class ActivationViewModel(
@@ -166,7 +335,9 @@ class ActivationViewModel(
             credentials = creds,
             primaryListId = savedPrimary,
             is24HourFormat = is24h,
-            autoPlayNextEpisode = autoPlay
+            autoPlayNextEpisode = autoPlay,
+            parentalControlEnabled = creds.parentalControlEnabled,
+            protectedContentKeys = creds.protectedContentKeys
         )
     }
 
@@ -246,6 +417,8 @@ class ActivationViewModel(
                     primaryListId = savedPrimary,
                     is24HourFormat = is24h,
                     autoPlayNextEpisode = autoPlay,
+                    parentalControlEnabled = creds.parentalControlEnabled,
+                    protectedContentKeys = creds.protectedContentKeys,
                     isLoadingLocal = false,
                     storageErrorMessage = null,
                     isOnlineConfirmed = false
@@ -382,6 +555,9 @@ class ActivationViewModel(
      * Alterna a seção principal de navegação do aplicativo (HOME, LIVE_TV, VOD, SERIES).
      */
     fun openNavSection(section: AppNavSection) {
+        if (section != AppNavSection.SETTINGS) {
+            lockSettingsSession()
+        }
         val leavingLiveTv = section != AppNavSection.LIVE_TV && _uiState.value.currentNavSection == AppNavSection.LIVE_TV
 
         if (leavingLiveTv) {
@@ -442,7 +618,11 @@ class ActivationViewModel(
      * Inicia a reprodução real do filme VOD selecionado no VLCJ (Etapa 9.3A).
      */
     fun startPlayingVodMovie() {
-        _uiState.value = _uiState.value.copy(isPlayingVodMovie = true)
+        val streamId = _uiState.value.selectedVodStreamId
+        val movie = streamId?.let { id -> _uiState.value.filteredAllVodStreams.firstOrNull { it.streamId == id } }
+        requestPlaybackOrDetails(_uiState.value.selectedListId, "vod", movie?.categoryId, streamId) {
+            _uiState.value = _uiState.value.copy(isPlayingVodMovie = true)
+        }
     }
 
     /**
@@ -459,11 +639,49 @@ class ActivationViewModel(
      * Inicia a reprodução real do episódio de série selecionado no VLCJ (Etapa 10.3B).
      */
     fun startPlayingSeriesEpisode(episode: EpisodeItem) {
+        val seriesId = _uiState.value.selectedSeriesId
+        val series = _uiState.value.filteredAllSeriesStreams.firstOrNull { it.seriesId == seriesId }
+        requestPlaybackOrDetails(_uiState.value.selectedListId, "series", series?.categoryId, episode.id) {
+            _uiState.value = _uiState.value.copy(
+                selectedEpisodeId = episode.id,
+                playingEpisode = episode,
+                isPlayingSeriesEpisode = true
+            )
+        }
+    }
+
+    /**
+     * Encerra a reprodução do episódio de série e retorna para os detalhes da série.
+     */
+    fun stopPlayingSeriesEpisode() {
         _uiState.value = _uiState.value.copy(
-            selectedEpisodeId = episode.id,
-            playingEpisode = episode,
-            isPlayingSeriesEpisode = true
+            isPlayingSeriesEpisode = false,
+            playingEpisode = null,
+            isFullscreen = false
         )
+    }
+
+    fun loadFavoritesForList(listId: String) {
+        if (listId.isBlank()) return
+        scope.launch(ioDispatcher) {
+            val favs = repository.getFavoritesForList(listId)
+            _uiState.value = _uiState.value.copy(favoritesList = favs)
+        }
+    }
+
+    fun toggleFavoriteLiveChannel(streamId: String) {
+        val listId = _uiState.value.selectedListId ?: return
+        if (listId.isBlank() || streamId.isBlank()) return
+        scope.launch(ioDispatcher) {
+            val isFav = repository.isFavorite(listId, FavoriteContentType.LIVE_TV, streamId)
+            if (isFav) {
+                repository.removeFavorite(listId, FavoriteContentType.LIVE_TV, streamId)
+            } else {
+                repository.addFavorite(listId, FavoriteContentType.LIVE_TV, streamId)
+            }
+            val updated = repository.getFavoritesForList(listId)
+            _uiState.value = _uiState.value.copy(favoritesList = updated)
+        }
     }
 
     /**
@@ -499,38 +717,155 @@ class ActivationViewModel(
         _uiState.value = _uiState.value.copy(autoPlayNextEpisode = enabled)
     }
 
-    /**
-     * Encerra a reprodução do episódio de série e retorna para os detalhes da série.
-     */
-    fun stopPlayingSeriesEpisode() {
-        _uiState.value = _uiState.value.copy(
-            isPlayingSeriesEpisode = false,
-            playingEpisode = null,
-            isFullscreen = false
-        )
+    fun setParentalPin(pin: String): ParentalVerificationResult {
+        val result = repository.setParentalPin(pin)
+        if (result is ParentalVerificationResult.Success) {
+            _uiState.value = _uiState.value.copy(credentials = result.updatedCredentials)
+        }
+        return result
     }
 
-    fun loadFavoritesForList(listId: String) {
-        if (listId.isBlank()) return
+    fun verifyParentalPin(pin: String): ParentalVerificationResult {
+        val result = repository.verifyParentalPin(pin)
+        if (result is ParentalVerificationResult.Success) {
+            _uiState.value = _uiState.value.copy(credentials = result.updatedCredentials)
+        }
+        return result
+    }
+
+    fun changeParentalPin(oldPin: String, newPin: String): ParentalVerificationResult {
+        val result = repository.changeParentalPin(oldPin, newPin)
+        if (result is ParentalVerificationResult.Success) {
+            _uiState.value = _uiState.value.copy(credentials = result.updatedCredentials)
+        }
+        return result
+    }
+
+    fun setParentalControlEnabled(enabled: Boolean) {
+        if (!_uiState.value.isSettingsUnlocked) return
         scope.launch(ioDispatcher) {
-            val favs = repository.getFavoritesForList(listId)
-            _uiState.value = _uiState.value.copy(favoritesList = favs)
+            val updated = repository.saveParentalControlEnabled(enabled)
+            _uiState.value = _uiState.value.copy(
+                credentials = updated,
+                parentalControlEnabled = updated.parentalControlEnabled
+            )
         }
     }
 
-    fun toggleFavoriteLiveChannel(streamId: String) {
-        val listId = _uiState.value.selectedListId ?: return
-        if (listId.isBlank() || streamId.isBlank()) return
+    fun toggleProtectedContentKey(key: String) {
+        if (!_uiState.value.isSettingsUnlocked) return
         scope.launch(ioDispatcher) {
-            val isFav = repository.isFavorite(listId, FavoriteContentType.LIVE_TV, streamId)
-            if (isFav) {
-                repository.removeFavorite(listId, FavoriteContentType.LIVE_TV, streamId)
+            val currentKeys = _uiState.value.protectedContentKeys.toMutableList()
+            if (currentKeys.contains(key)) {
+                currentKeys.remove(key)
             } else {
-                repository.addFavorite(listId, FavoriteContentType.LIVE_TV, streamId)
+                currentKeys.add(key)
             }
-            val updated = repository.getFavoritesForList(listId)
-            _uiState.value = _uiState.value.copy(favoritesList = updated)
+            val updated = repository.saveProtectedContentKeys(currentKeys)
+            _uiState.value = _uiState.value.copy(
+                credentials = updated,
+                protectedContentKeys = updated.protectedContentKeys
+            )
         }
+    }
+
+    fun loadParentalCategoriesIfNeeded() {
+        if (_uiState.value.liveCategories.isEmpty()) {
+            loadLiveCategoriesForSelectedList(forceRefresh = false)
+        }
+        if (_uiState.value.vodCategories.isEmpty()) {
+            loadVodCategoriesForSelectedList(forceRefresh = false)
+        }
+        if (_uiState.value.seriesCategories.isEmpty()) {
+            loadSeriesCategoriesForSelectedList(forceRefresh = false)
+        }
+    }
+
+    fun unlockSettingsSession(pin: String): ParentalVerificationResult {
+        val result = repository.verifyParentalPin(pin)
+        if (result is ParentalVerificationResult.Success) {
+            _uiState.value = _uiState.value.copy(
+                isSettingsUnlocked = true,
+                credentials = result.updatedCredentials
+            )
+            loadParentalCategoriesIfNeeded()
+        }
+        return result
+    }
+
+    fun lockSettingsSession() {
+        _uiState.value = _uiState.value.copy(isSettingsUnlocked = false)
+    }
+
+    fun unlockContentSession(pin: String): ParentalVerificationResult {
+        val result = repository.verifyParentalPin(pin)
+        if (result is ParentalVerificationResult.Success) {
+            _uiState.value = _uiState.value.copy(
+                isContentUnlocked = true,
+                credentials = result.updatedCredentials
+            )
+        }
+        return result
+    }
+
+    fun lockContentSession() {
+        _uiState.value = _uiState.value.copy(isContentUnlocked = false)
+    }
+
+    suspend fun isContentProtected(listId: String?, contentType: String, categoryId: String?, itemId: String?): Boolean {
+        return repository.isContentProtected(listId, contentType, categoryId, itemId)
+    }
+
+    fun isContentProtectedSync(contentType: String, categoryId: String?, itemId: String?): Boolean {
+        val state = _uiState.value
+        if (!state.parentalControlEnabled || state.isContentUnlocked) return false
+        val keys = state.protectedContentKeys
+        if (keys.isEmpty()) return false
+
+        val lId = state.selectedListId?.trim().orEmpty()
+        val catId = categoryId?.trim()
+        val id = itemId?.trim()
+
+        for (k in keys) {
+            if (!catId.isNullOrBlank() && ParentalProtectionUtils.matchesProtectedKey(k, lId, contentType, "category", catId)) {
+                return true
+            }
+            if (!id.isNullOrBlank() && ParentalProtectionUtils.matchesProtectedKey(k, lId, contentType, "item", id)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun requestPlaybackOrDetails(listId: String?, contentType: String, categoryId: String?, itemId: String?, action: () -> Unit) {
+        if (isContentProtectedSync(contentType, categoryId, itemId)) {
+            _uiState.value = _uiState.value.copy(
+                isPromptingPinForPlayback = true,
+                pendingProtectedAction = action
+            )
+        } else {
+            action()
+        }
+    }
+
+    fun verifyPinForProtectedPlayback(pin: String): ParentalVerificationResult {
+        val result = unlockContentSession(pin)
+        if (result is ParentalVerificationResult.Success) {
+            val pending = _uiState.value.pendingProtectedAction
+            _uiState.value = _uiState.value.copy(
+                isPromptingPinForPlayback = false,
+                pendingProtectedAction = null
+            )
+            pending?.invoke()
+        }
+        return result
+    }
+
+    fun cancelProtectedPlaybackPrompt() {
+        _uiState.value = _uiState.value.copy(
+            isPromptingPinForPlayback = false,
+            pendingProtectedAction = null
+        )
     }
 
     /**
@@ -599,11 +934,15 @@ class ActivationViewModel(
             val latestState = _uiState.value
             if (requestId != liveCategoriesRequestId.get() ||
                 latestState.selectedListId != targetListId ||
-                latestState.currentNavSection != AppNavSection.LIVE_TV ||
+                (latestState.currentNavSection != AppNavSection.LIVE_TV &&
+                    !(latestState.currentNavSection == AppNavSection.SETTINGS && latestState.isSettingsUnlocked)) ||
                 !latestState.isOnlineConfirmed ||
                 latestState.credentials?.status != ActivationStatus.ACTIVE ||
                 latestState.listSummaries.none { it.id == targetListId }
             ) {
+                if (requestId == liveCategoriesRequestId.get() && latestState.selectedListId == targetListId) {
+                    _uiState.value = _uiState.value.copy(isLoadingLiveCategories = false)
+                }
                 return@launch
             }
 
@@ -874,11 +1213,15 @@ class ActivationViewModel(
             val latestState = _uiState.value
             if (requestId != vodCategoriesRequestId.get() ||
                 latestState.selectedListId != targetListId ||
-                latestState.currentNavSection != AppNavSection.VOD ||
+                (latestState.currentNavSection != AppNavSection.VOD &&
+                    !(latestState.currentNavSection == AppNavSection.SETTINGS && latestState.isSettingsUnlocked)) ||
                 !latestState.isOnlineConfirmed ||
                 latestState.credentials?.status != ActivationStatus.ACTIVE ||
                 latestState.listSummaries.none { it.id == targetListId }
             ) {
+                if (requestId == vodCategoriesRequestId.get() && latestState.selectedListId == targetListId) {
+                    _uiState.value = _uiState.value.copy(isLoadingVodCategories = false)
+                }
                 return@launch
             }
 
@@ -1197,13 +1540,16 @@ class ActivationViewModel(
      * Seleciona um filme e navega para a tela própria de detalhes (Etapa 9.2).
      */
     fun selectVodMovieAndShowDetails(streamId: String) {
-        selectVodMovie(streamId)
-        _uiState.value = _uiState.value.copy(
-            isViewingVodDetails = true,
-            isLoadingVodDetails = false,
-            vodDetailsErrorMessage = null
-        )
-        loadVodDetails(streamId)
+        val movie = _uiState.value.filteredAllVodStreams.firstOrNull { it.streamId == streamId }
+        requestPlaybackOrDetails(_uiState.value.selectedListId, "vod", movie?.categoryId, streamId) {
+            selectVodMovie(streamId)
+            _uiState.value = _uiState.value.copy(
+                isViewingVodDetails = true,
+                isLoadingVodDetails = false,
+                vodDetailsErrorMessage = null
+            )
+            loadVodDetails(streamId)
+        }
     }
 
     /**
@@ -1525,11 +1871,15 @@ class ActivationViewModel(
             val latestState = _uiState.value
             if (requestId != seriesCategoriesRequestId.get() ||
                 latestState.selectedListId != targetListId ||
-                latestState.currentNavSection != AppNavSection.SERIES ||
+                (latestState.currentNavSection != AppNavSection.SERIES &&
+                    !(latestState.currentNavSection == AppNavSection.SETTINGS && latestState.isSettingsUnlocked)) ||
                 !latestState.isOnlineConfirmed ||
                 latestState.credentials?.status != ActivationStatus.ACTIVE ||
                 latestState.listSummaries.none { it.id == targetListId }
             ) {
+                if (requestId == seriesCategoriesRequestId.get() && latestState.selectedListId == targetListId) {
+                    _uiState.value = _uiState.value.copy(isLoadingSeriesCategories = false)
+                }
                 return@launch
             }
 
@@ -1888,14 +2238,17 @@ class ActivationViewModel(
      * Seleciona uma série e navega para a tela própria de detalhes (Etapa 10.2).
      */
     fun selectSeriesAndShowDetails(seriesId: String) {
-        selectSeries(seriesId)
-        _uiState.value = _uiState.value.copy(
-            isViewingSeriesDetails = true,
-            isLoadingSeriesDetails = false,
-            seriesDetailsErrorMessage = null,
-            episodeNoticeMessage = null
-        )
-        loadSeriesDetails(seriesId)
+        val series = _uiState.value.filteredAllSeriesStreams.firstOrNull { it.seriesId == seriesId }
+        requestPlaybackOrDetails(_uiState.value.selectedListId, "series", series?.categoryId, seriesId) {
+            selectSeries(seriesId)
+            _uiState.value = _uiState.value.copy(
+                isViewingSeriesDetails = true,
+                isLoadingSeriesDetails = false,
+                seriesDetailsErrorMessage = null,
+                episodeNoticeMessage = null
+            )
+            loadSeriesDetails(seriesId)
+        }
     }
 
     /**
@@ -2074,16 +2427,19 @@ class ActivationViewModel(
      * Seleciona um canal de TV ao vivo, desde que ele pertença aos canais carregados da categoria ativa atual ou do catálogo global.
      */
     fun selectStreamChannel(streamId: String) {
-        val currentCatId = _uiState.value.selectedLiveCategoryId
-        val currentCatChannels = currentCatId?.let { _uiState.value.liveStreamsMap[it] } ?: emptyList()
-        val allChannels = _uiState.value.allLiveStreams
+        val allChannels = _uiState.value.filteredAllLiveStreams + _uiState.value.filteredLiveStreamsMap.values.flatten()
+        val ch = allChannels.firstOrNull { it.streamId == streamId }
+        requestPlaybackOrDetails(_uiState.value.selectedListId, "live", ch?.categoryId, streamId) {
+            val currentCatId = _uiState.value.selectedLiveCategoryId
+            val currentCatChannels = currentCatId?.let { _uiState.value.filteredLiveStreamsMap[it] } ?: emptyList()
 
-        val channelExistsInCurrent = currentCatChannels.any { it.streamId == streamId } ||
-                allChannels.any { it.streamId == streamId }
+            val channelExistsInCurrent = currentCatChannels.any { it.streamId == streamId } ||
+                    allChannels.any { it.streamId == streamId }
 
-        if (channelExistsInCurrent) {
-            _uiState.value = _uiState.value.copy(selectedStreamId = streamId)
-            loadEpgForSelectedChannel(streamId)
+            if (channelExistsInCurrent) {
+                _uiState.value = _uiState.value.copy(selectedStreamId = streamId)
+                loadEpgForSelectedChannel(streamId)
+            }
         }
     }
 

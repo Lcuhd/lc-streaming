@@ -231,21 +231,21 @@ fun HomeScreen(
 
     // Processa e ordena os itens de Filmes VOD e Séries por data de adição real
     val recentlyAddedList = remember(
-        uiState.allVodStreams,
-        uiState.vodStreamsMap,
-        uiState.allSeriesStreams,
-        uiState.seriesStreamsMap
+        uiState.filteredAllVodStreams,
+        uiState.filteredVodStreamsMap,
+        uiState.filteredAllSeriesStreams,
+        uiState.filteredSeriesStreamsMap
     ) {
-        val moviesSource = if (uiState.allVodStreams.isNotEmpty()) {
-            uiState.allVodStreams
+        val moviesSource = if (uiState.filteredAllVodStreams.isNotEmpty()) {
+            uiState.filteredAllVodStreams
         } else {
-            uiState.vodStreamsMap.values.flatten().distinctBy { it.streamId }
+            uiState.filteredVodStreamsMap.values.flatten().distinctBy { it.streamId }
         }
 
-        val seriesSource = if (uiState.allSeriesStreams.isNotEmpty()) {
-            uiState.allSeriesStreams
+        val seriesSource = if (uiState.filteredAllSeriesStreams.isNotEmpty()) {
+            uiState.filteredAllSeriesStreams
         } else {
-            uiState.seriesStreamsMap.values.flatten().distinctBy { it.seriesId }
+            uiState.filteredSeriesStreamsMap.values.flatten().distinctBy { it.seriesId }
         }
 
         val movieItems = moviesSource.map { movie ->
@@ -357,9 +357,9 @@ fun HomeScreen(
                 )
 
                 // SEÇÃO 0: CONTINUAR ASSISTINDO (EXIBIDO SOMENTE SE HOUVER ITENS EM ANDAMENTO)
-                if (uiState.continueWatchingList.isNotEmpty()) {
+                if (uiState.filteredContinueWatchingList.isNotEmpty()) {
                     ContinueWatchingSection(
-                        continueWatchingList = uiState.continueWatchingList,
+                        continueWatchingList = uiState.filteredContinueWatchingList,
                         onItemClick = { item ->
                             if (item.progressItem.contentType == ProgressContentType.VOD) {
                                 onSelectMovieAndShowDetails(item.progressItem.contentId)

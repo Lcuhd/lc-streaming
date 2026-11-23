@@ -2,6 +2,7 @@ package com.lcplayer.windows.identity
 
 import com.lcplayer.windows.model.ActivationStatus
 import com.lcplayer.windows.model.DeviceCredentials
+import com.lcplayer.windows.security.*
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
@@ -112,7 +113,7 @@ class WindowsIdentityStorage(
     }
 
     /**
-     * Salva a preferência de formato de hora.
+     * Salva a preferência de formato de hora (True para 24h, False para 12h AM/PM).
      */
     fun saveTimeFormat(is24h: Boolean): DeviceCredentials {
         ensureStorageDirectoryExists()
@@ -125,7 +126,7 @@ class WindowsIdentityStorage(
     }
 
     /**
-     * Retorna a preferência de formato de hora.
+     * Retorna a preferência de formato de hora (True para 24h, False para 12h AM/PM).
      */
     fun is24HourFormat(): Boolean {
         return getOrInitializeCredentials().is24HourFormat
@@ -149,6 +150,162 @@ class WindowsIdentityStorage(
      */
     fun isAutoPlayNextEpisode(): Boolean {
         return getOrInitializeCredentials().autoPlayNextEpisode
+    }
+
+    /**
+     * Salva a preferência de controle parental ativado.
+     */
+    fun saveParentalControlEnabled(enabled: Boolean): DeviceCredentials {
+        ensureStorageDirectoryExists()
+        return executeWithFileLock {
+            val current = getOrInitializeCredentialsInternal()
+            val updated = current.copy(parentalControlEnabled = enabled)
+            saveCredentialsAtomicInternal(updated)
+            updated
+        }
+    }
+
+    /**
+     * Salva as chaves de conteúdo protegido.
+     */
+    fun saveProtectedContentKeys(keys: List<String>): DeviceCredentials {
+        ensureStorageDirectoryExists()
+        return executeWithFileLock {
+            val current = getOrInitializeCredentialsInternal()
+            val updated = current.copy(protectedContentKeys = keys.distinct())
+            saveCredentialsAtomicInternal(updated)
+            updated
+        }
+    }
+
+    private fun isParentalDataCorrupted(current: DeviceCredentials): Boolean {
+        val hasHash = !current.parentalPinHash.isNullOrBlank()
+        val hasSalt = !current.parentalPinSalt.isNullOrBlank()
+        return hasHash != hasSalt
+    }
+
+    fun setParentalPin(pin: String): ParentalVerificationResult {
+        if (!ParentalPinSecurity.isValidPin(pin)) {
+            return ParentalVerificationResult.InvalidFormat("O PIN deve conter exatamente 4 dígitos numéricos.")
+        }
+        ensureStorageDirectoryExists()
+        return executeWithFileLock {
+            val current = getOrInitializeCredentialsInternal()
+            if (isParentalDataCorrupted(current)) {
+                return@executeWithFileLock ParentalVerificationResult.InvalidFormat("Dados parentais corrompidos. Impossível configurar novo PIN.")
+            }
+            if (!current.parentalPinHash.isNullOrBlank() || !current.parentalPinSalt.isNullOrBlank()) {
+                return@executeWithFileLock ParentalVerificationResult.InvalidFormat("Já existe um PIN parental configurado. Utilize a opção de alterar.")
+            }
+
+            val salt = ParentalPinSecurity.generateSalt()
+            val hash = ParentalPinSecurity.hashPin(pin, salt)
+            val updated = current.copy(
+                parentalPinHash = hash,
+                parentalPinSalt = salt,
+                parentalPinFailCount = 0,
+                parentalPinLockedUntil = 0L
+            )
+            saveCredentialsAtomicInternal(updated)
+            ParentalVerificationResult.Success(updated)
+        }
+    }
+
+    fun verifyParentalPin(pin: String): ParentalVerificationResult {
+        if (!ParentalPinSecurity.isValidPin(pin)) {
+            return ParentalVerificationResult.InvalidFormat("O PIN deve conter exatamente 4 dígitos numéricos.")
+        }
+        ensureStorageDirectoryExists()
+        return executeWithFileLock {
+            val current = getOrInitializeCredentialsInternal()
+            val now = System.currentTimeMillis()
+
+            if (isParentalDataCorrupted(current)) {
+                return@executeWithFileLock ParentalVerificationResult.InvalidFormat("Dados parentais corrompidos ou incompletos.")
+            }
+
+            if (current.parentalPinHash.isNullOrBlank() || current.parentalPinSalt.isNullOrBlank()) {
+                return@executeWithFileLock ParentalVerificationResult.InvalidFormat("Nenhum PIN parental configurado.")
+            }
+
+            if (current.parentalPinFailCount >= ParentalPinSecurity.MAX_FAILED_ATTEMPTS && now < current.parentalPinLockedUntil) {
+                val remainingSecs = (current.parentalPinLockedUntil - now) / 1000L
+                return@executeWithFileLock ParentalVerificationResult.LockedOut(remainingSecs.coerceAtLeast(1L))
+            }
+
+            val isValid = ParentalPinSecurity.verifyPin(pin, current.parentalPinSalt, current.parentalPinHash)
+            if (isValid) {
+                if (current.parentalPinFailCount > 0) {
+                    val updated = current.copy(parentalPinFailCount = 0, parentalPinLockedUntil = 0L)
+                    saveCredentialsAtomicInternal(updated)
+                    ParentalVerificationResult.Success(updated)
+                } else {
+                    ParentalVerificationResult.Success(current)
+                }
+            } else {
+                val newFailCount = if (now >= current.parentalPinLockedUntil) current.parentalPinFailCount + 1 else 1
+                val lockedUntil = if (newFailCount >= ParentalPinSecurity.MAX_FAILED_ATTEMPTS) now + ParentalPinSecurity.LOCKOUT_DURATION_MS else 0L
+                val updated = current.copy(parentalPinFailCount = newFailCount, parentalPinLockedUntil = lockedUntil)
+                saveCredentialsAtomicInternal(updated)
+
+                val remainingAttempts = (ParentalPinSecurity.MAX_FAILED_ATTEMPTS - newFailCount).coerceAtLeast(0)
+                if (newFailCount >= ParentalPinSecurity.MAX_FAILED_ATTEMPTS) {
+                    ParentalVerificationResult.LockedOut(ParentalPinSecurity.LOCKOUT_DURATION_MS / 1000L)
+                } else {
+                    ParentalVerificationResult.Incorrect(remainingAttempts)
+                }
+            }
+        }
+    }
+
+    fun changeParentalPin(oldPin: String, newPin: String): ParentalVerificationResult {
+        if (!ParentalPinSecurity.isValidPin(oldPin) || !ParentalPinSecurity.isValidPin(newPin)) {
+            return ParentalVerificationResult.InvalidFormat("Os PINs devem conter exatamente 4 dígitos numéricos.")
+        }
+        ensureStorageDirectoryExists()
+        return executeWithFileLock {
+            val current = getOrInitializeCredentialsInternal()
+            val now = System.currentTimeMillis()
+
+            if (isParentalDataCorrupted(current)) {
+                return@executeWithFileLock ParentalVerificationResult.InvalidFormat("Dados parentais corrompidos ou incompletos.")
+            }
+
+            if (current.parentalPinHash.isNullOrBlank() || current.parentalPinSalt.isNullOrBlank()) {
+                return@executeWithFileLock ParentalVerificationResult.InvalidFormat("Nenhum PIN parental configurado.")
+            }
+
+            if (current.parentalPinFailCount >= ParentalPinSecurity.MAX_FAILED_ATTEMPTS && now < current.parentalPinLockedUntil) {
+                val remainingSecs = (current.parentalPinLockedUntil - now) / 1000L
+                return@executeWithFileLock ParentalVerificationResult.LockedOut(remainingSecs.coerceAtLeast(1L))
+            }
+
+            val isValid = ParentalPinSecurity.verifyPin(oldPin, current.parentalPinSalt, current.parentalPinHash)
+            if (!isValid) {
+                val newFailCount = if (now >= current.parentalPinLockedUntil) current.parentalPinFailCount + 1 else 1
+                val lockedUntil = if (newFailCount >= ParentalPinSecurity.MAX_FAILED_ATTEMPTS) now + ParentalPinSecurity.LOCKOUT_DURATION_MS else 0L
+                val updated = current.copy(parentalPinFailCount = newFailCount, parentalPinLockedUntil = lockedUntil)
+                saveCredentialsAtomicInternal(updated)
+
+                val remainingAttempts = (ParentalPinSecurity.MAX_FAILED_ATTEMPTS - newFailCount).coerceAtLeast(0)
+                return@executeWithFileLock if (newFailCount >= ParentalPinSecurity.MAX_FAILED_ATTEMPTS) {
+                    ParentalVerificationResult.LockedOut(ParentalPinSecurity.LOCKOUT_DURATION_MS / 1000L)
+                } else {
+                    ParentalVerificationResult.Incorrect(remainingAttempts)
+                }
+            }
+
+            val salt = ParentalPinSecurity.generateSalt()
+            val hash = ParentalPinSecurity.hashPin(newPin, salt)
+            val updated = current.copy(
+                parentalPinHash = hash,
+                parentalPinSalt = salt,
+                parentalPinFailCount = 0,
+                parentalPinLockedUntil = 0L
+            )
+            saveCredentialsAtomicInternal(updated)
+            ParentalVerificationResult.Success(updated)
+        }
     }
 
     private fun getOrInitializeCredentialsInternal(): DeviceCredentials {
@@ -248,6 +405,36 @@ class WindowsIdentityStorage(
             true
         }
 
+        val parentalPinHash = extractOptionalStrictString(jsonObject, "parental_pin_hash")
+        val parentalPinSalt = extractOptionalStrictString(jsonObject, "parental_pin_salt")
+        val parentalPinFailCount = if (jsonObject.has("parental_pin_fail_count") && !jsonObject.isNull("parental_pin_fail_count")) {
+            jsonObject.optInt("parental_pin_fail_count", 0)
+        } else {
+            0
+        }
+        val parentalPinLockedUntil = if (jsonObject.has("parental_pin_locked_until") && !jsonObject.isNull("parental_pin_locked_until")) {
+            jsonObject.optLong("parental_pin_locked_until", 0L)
+        } else {
+            0L
+        }
+        val parentalControlEnabled = if (jsonObject.has("parental_control_enabled") && !jsonObject.isNull("parental_control_enabled")) {
+            jsonObject.optBoolean("parental_control_enabled", false)
+        } else {
+            false
+        }
+        val protectedContentKeys = mutableListOf<String>()
+        if (jsonObject.has("protected_content_keys") && !jsonObject.isNull("protected_content_keys")) {
+            val jsonArray = jsonObject.optJSONArray("protected_content_keys")
+            if (jsonArray != null) {
+                for (i in 0 until jsonArray.length()) {
+                    val key = jsonArray.optString(i)
+                    if (!key.isNullOrBlank()) {
+                        protectedContentKeys.add(key)
+                    }
+                }
+            }
+        }
+
         return DeviceCredentials(
             deviceId = deviceId,
             key = key,
@@ -256,7 +443,13 @@ class WindowsIdentityStorage(
             lastCheckedAt = lastCheckedAt,
             primaryListId = primaryListId,
             is24HourFormat = is24HourFormat,
-            autoPlayNextEpisode = autoPlayNextEpisode
+            autoPlayNextEpisode = autoPlayNextEpisode,
+            parentalPinHash = parentalPinHash,
+            parentalPinSalt = parentalPinSalt,
+            parentalPinFailCount = parentalPinFailCount,
+            parentalPinLockedUntil = parentalPinLockedUntil,
+            parentalControlEnabled = parentalControlEnabled,
+            protectedContentKeys = protectedContentKeys
         )
     }
 
@@ -316,6 +509,14 @@ class WindowsIdentityStorage(
             put("primary_list_id", credentials.primaryListId ?: JSONObject.NULL)
             put("is_24h_format", credentials.is24HourFormat)
             put("auto_play_next_episode", credentials.autoPlayNextEpisode)
+            put("parental_pin_hash", credentials.parentalPinHash ?: JSONObject.NULL)
+            put("parental_pin_salt", credentials.parentalPinSalt ?: JSONObject.NULL)
+            put("parental_pin_fail_count", credentials.parentalPinFailCount)
+            put("parental_pin_locked_until", credentials.parentalPinLockedUntil)
+            put("parental_control_enabled", credentials.parentalControlEnabled)
+            val protectedArray = org.json.JSONArray()
+            credentials.protectedContentKeys.forEach { protectedArray.put(it) }
+            put("protected_content_keys", protectedArray)
         }
 
         val jsonString = jsonObject.toString(2)

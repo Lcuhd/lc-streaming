@@ -4,6 +4,7 @@ import com.lcplayer.windows.identity.WindowsContentProgressStorage
 import com.lcplayer.windows.identity.WindowsFavoritesStorage
 import com.lcplayer.windows.identity.WindowsIdentityStorage
 import com.lcplayer.windows.model.ActivationStatus
+import com.lcplayer.windows.security.*
 import com.lcplayer.windows.model.ContentProgressItem
 import com.lcplayer.windows.model.DeviceCredentials
 import com.lcplayer.windows.model.DeviceListModel
@@ -254,6 +255,47 @@ open class WindowsDeviceRepository(
      */
     fun isAutoPlayNextEpisode(): Boolean {
         return identityStorage.isAutoPlayNextEpisode()
+    }
+
+    fun setParentalPin(pin: String): ParentalVerificationResult {
+        return identityStorage.setParentalPin(pin)
+    }
+
+    fun verifyParentalPin(pin: String): ParentalVerificationResult {
+        return identityStorage.verifyParentalPin(pin)
+    }
+
+    fun changeParentalPin(oldPin: String, newPin: String): ParentalVerificationResult {
+        return identityStorage.changeParentalPin(oldPin, newPin)
+    }
+
+    suspend fun saveParentalControlEnabled(enabled: Boolean): DeviceCredentials = withContext(ioDispatcher) {
+        identityStorage.saveParentalControlEnabled(enabled)
+    }
+
+    suspend fun saveProtectedContentKeys(keys: List<String>): DeviceCredentials = withContext(ioDispatcher) {
+        identityStorage.saveProtectedContentKeys(keys)
+    }
+
+    suspend fun isContentProtected(listId: String?, contentType: String, categoryId: String?, itemId: String?): Boolean = withContext(ioDispatcher) {
+        val creds = identityStorage.getOrInitializeCredentials()
+        if (!creds.parentalControlEnabled) return@withContext false
+        val keys = creds.protectedContentKeys
+        if (keys.isEmpty()) return@withContext false
+
+        val lId = listId?.trim().orEmpty()
+        val catIdStr = categoryId?.trim()
+        val itemIdStr = itemId?.trim()
+
+        for (k in keys) {
+            if (!catIdStr.isNullOrBlank() && ParentalProtectionUtils.matchesProtectedKey(k, lId, contentType, "category", catIdStr)) {
+                return@withContext true
+            }
+            if (!itemIdStr.isNullOrBlank() && ParentalProtectionUtils.matchesProtectedKey(k, lId, contentType, "item", itemIdStr)) {
+                return@withContext true
+            }
+        }
+        false
     }
 
     /**

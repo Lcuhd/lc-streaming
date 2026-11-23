@@ -18,5 +18,11 @@ data class DeviceCredentials(
     val lastCheckedAt: Long? = null,
     val primaryListId: String? = null,
     val is24HourFormat: Boolean = true,
-    val autoPlayNextEpisode: Boolean = true
+    val autoPlayNextEpisode: Boolean = true,
+    val parentalPinHash: String? = null,
+    val parentalPinSalt: String? = null,
+    val parentalPinFailCount: Int = 0,
+    val parentalPinLockedUntil: Long = 0L,
+    val parentalControlEnabled: Boolean = false,
+    val protectedContentKeys: List<String> = emptyList()
 )
