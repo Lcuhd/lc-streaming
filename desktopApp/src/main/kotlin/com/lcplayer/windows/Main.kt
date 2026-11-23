@@ -1,6 +1,9 @@
 package com.lcplayer.windows
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +23,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CropSquare
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -31,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -69,6 +74,8 @@ import com.lcplayer.windows.ui.theme.TvSecondaryBlue
 import com.lcplayer.windows.ui.theme.TvSurfaceVariant
 import com.lcplayer.windows.ui.theme.TvTextPrimary
 import com.lcplayer.windows.ui.theme.TvTextSecondary
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 
 fun main() = application {
     remember {
@@ -255,6 +262,49 @@ private fun FrameWindowScope.CustomTitleBar(
 }
 
 @Composable
+private fun StartupLoadingScreen() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF040810), Color(0xFF0B1930), Color(0xFF040810))
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Image(
+                painter = painterResource("lc_player_logo.png"),
+                contentDescription = "Logo LC Player",
+                modifier = Modifier.width(280.dp).height(110.dp),
+                contentScale = ContentScale.Fit
+            )
+            Text(
+                text = "LC Player",
+                color = TvTextPrimary,
+                fontSize = 32.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Preparando seu conte\u00FAdo...",
+                color = TvTextSecondary,
+                fontSize = 15.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            CircularProgressIndicator(
+                modifier = Modifier.size(28.dp),
+                color = TvSecondaryBlue,
+                strokeWidth = 2.dp
+            )
+        }
+    }
+}
+
+@Composable
 private fun MainAppContent(
     uiState: ActivationUiState,
     viewModel: ActivationViewModel,
@@ -277,7 +327,17 @@ private fun MainAppContent(
     val isDeviceActiveOnline = uiState.isOnlineConfirmed &&
             uiState.credentials?.status == ActivationStatus.ACTIVE
 
-    if (isDeviceActiveOnline) {
+    // Durante a validacao inicial, nunca exibir MAC/KEY temporariamente.
+    // Em caso de erro, a ActivationScreen continua apresentando a mensagem e a acao de retry.
+    val isWaitingForInitialCheck = uiState.isLoadingLocal ||
+        (uiState.credentials != null &&
+            !uiState.isOnlineConfirmed &&
+            uiState.storageErrorMessage == null &&
+            uiState.networkErrorMessage == null)
+
+    if (isWaitingForInitialCheck) {
+        StartupLoadingScreen()
+    } else if (isDeviceActiveOnline) {
         if (uiState.isHomeActive) {
             when (uiState.currentNavSection) {
                 AppNavSection.LIVE_TV -> {
