@@ -141,6 +141,8 @@ fun CategoriesScreen(
     val isLoadingLiveSearchCatalog by viewModel.isLoadingLiveSearchCatalog.collectAsStateWithLifecycle()
     val vodSearchCatalog by viewModel.vodSearchCatalog.collectAsStateWithLifecycle()
     val isLoadingVodSearchCatalog by viewModel.isLoadingVodSearchCatalog.collectAsStateWithLifecycle()
+    val seriesSearchCatalog by viewModel.seriesSearchCatalog.collectAsStateWithLifecycle()
+    val isLoadingSeriesSearchCatalog by viewModel.isLoadingSeriesSearchCatalog.collectAsStateWithLifecycle()
     val unlockedTargets by viewModel.sessionUnlockedTargets.collectAsStateWithLifecycle()
     val manualProtections by viewModel.manualProtectionsCache.collectAsStateWithLifecycle()
     val categoriesState = uiState.contentCategoriesState
@@ -476,7 +478,31 @@ fun CategoriesScreen(
                                 viewModel.openCategory(newCat)
                             }
                         },
-                        seriesState = categoriesState.seriesState,
+                        seriesState = categoriesState.seriesState?.let { state ->
+                            state.copy(
+                                seriesList = when {
+                                    viewModel.isCategoryProtected(selectedCat) -> emptyList()
+
+                                    selectedCat.categoryId == com.example.domain.model.VIRTUAL_FAVORITES_CATEGORY_ID ->
+                                        state.seriesList.filterNot {
+                                            viewModel.isSeriesProtectedInSearch(it)
+                                        }
+
+                                    else -> state.seriesList
+                                }
+                            )
+                        },
+                        searchCatalogSeries = (
+                                seriesSearchCatalog
+                                    ?.takeIf { it.first == categoriesState.listId }
+                                    ?.second
+                                    ?: categoriesState.seriesState?.seriesList.orEmpty()
+                                ).filterNot {
+                                viewModel.isSeriesProtectedInSearch(it)
+                            },
+                        isLoadingSearchCatalog = isLoadingSeriesSearchCatalog,
+                        onSearchCatalogNeeded = viewModel::ensureSeriesSearchCatalog,
+
                         listTitle = categoriesState.listTitle,
                         onBackClick = {
                             pendingDirectOpen = null

@@ -545,6 +545,7 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
             when (response) {
                 is LcAdminListsResponse.Success -> {
                     resetVodSearchCatalog()
+                    resetSeriesSearchCatalog()
                     Log.i(
                         TAG,
                         "[REFRESH_LISTS_RESPONSE] HTTP 200 - ${response.lists.size} listas recebidas em ${durationMs}ms"
@@ -833,6 +834,7 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
      */
     fun logoutCurrentList() {
         resetVodSearchCatalog()
+        resetSeriesSearchCatalog()
 
         restoreReviewSession?.let { restore ->
             restoreReviewSession = null
@@ -870,6 +872,87 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
      * Consulta todos os canais somente quando a busca realmente precisa.
      * Uma unica consulta por lista permanece em memoria durante a sessao.
      */
+
+    private val _seriesSearchCatalog =
+        MutableStateFlow<Pair<String, List<SeriesItem>>?>(null)
+
+    val seriesSearchCatalog = _seriesSearchCatalog.asStateFlow()
+
+    private val _isLoadingSeriesSearchCatalog = MutableStateFlow(false)
+
+    val isLoadingSeriesSearchCatalog = _isLoadingSeriesSearchCatalog.asStateFlow()
+
+    private var seriesSearchCatalogJob: Job? = null
+    private var seriesSearchCatalogListId: String? = null
+    private var seriesSearchCatalogGeneration = 0L
+
+    fun ensureSeriesSearchCatalog(query: String) {
+        if (query.trim().length < 2) return
+
+        val state = _uiState.value
+        if (state.status != ActivationStatus.ACTIVE) return
+
+        val listId = state.contentCategoriesState?.listId ?: return
+
+        val list = state.lists.firstOrNull {
+            it.id == listId && it.status == ListStatus.ACTIVE
+        } ?: return
+
+        if (_seriesSearchCatalog.value?.first == listId) return
+
+        if (seriesSearchCatalogListId == listId &&
+            seriesSearchCatalogJob?.isActive == true
+        ) return
+
+        resetSeriesSearchCatalog()
+
+        val generation = seriesSearchCatalogGeneration
+
+        seriesSearchCatalogListId = listId
+        _isLoadingSeriesSearchCatalog.value = true
+
+        seriesSearchCatalogJob = viewModelScope.launch {
+            try {
+                val result = repository.fetchAllSeriesForSearchOnline(list)
+
+                if (_uiState.value.contentCategoriesState?.listId != listId ||
+                    seriesSearchCatalogGeneration != generation
+                ) return@launch
+
+                when (result) {
+                    is SeriesLoadResult.Success -> {
+                        _seriesSearchCatalog.value = listId to result.series
+                    }
+
+                    is SeriesLoadResult.Empty -> {
+                        _seriesSearchCatalog.value = listId to emptyList()
+                    }
+
+                    else -> {
+                        Log.w(TAG, "Falha ao carregar catalogo geral de Series")
+                    }
+                }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                Log.e(TAG, "Erro ao consultar catalogo geral de Series")
+            } finally {
+                if (seriesSearchCatalogGeneration == generation) {
+                    _isLoadingSeriesSearchCatalog.value = false
+                }
+            }
+        }
+    }
+
+    private fun resetSeriesSearchCatalog() {
+        seriesSearchCatalogGeneration++
+        seriesSearchCatalogJob?.cancel()
+        seriesSearchCatalogJob = null
+        seriesSearchCatalogListId = null
+        _seriesSearchCatalog.value = null
+        _isLoadingSeriesSearchCatalog.value = false
+    }
+
 
     private val _vodSearchCatalog =
         MutableStateFlow<Pair<String, List<VodMovie>>?>(null)
@@ -1028,6 +1111,7 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
 
         resetLiveSearchCatalog()
         resetVodSearchCatalog()
+        resetSeriesSearchCatalog()
         Log.d(TAG, "Abrindo catálogo de categorias para a lista '${list.title}' (ID: ${list.id})")
 
         val wasOnMyLists = _uiState.value.currentSection == AppScreenSection.MY_LISTS
@@ -3475,6 +3559,39 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
 
         return false
     }
+
+    fun isSeriesProtectedInSearch(series: SeriesItem): Boolean {
+        val app = getApplication<Application>()
+        if (!AppSettingsManager.isParentalControlEnabled(app)) return false
+
+        val state = _uiState.value
+        val catState = state.contentCategoriesState
+        val listId = catState?.listId
+            ?: state.selectedListId
+            ?: return true
+
+        if (!areManualProtectionsReady(listId)) return true
+
+        if (com.example.util.ParentalControlManager
+                .isAdultContentName(series.name)) return true
+
+        val seriesKey = "${listId}_CHANNEL_SERIES_${series.seriesId}"
+        if (_manualProtectionsCache.value.contains(seriesKey)) return true
+
+        val categoryId = series.categoryId
+        if (categoryId.isBlank()) return true
+
+        val catKey = "${listId}_CATEGORY_SERIES_${categoryId}"
+        if (_manualProtectionsCache.value.contains(catKey)) return true
+
+        val parentCat = catState?.seriesCategories?.firstOrNull {
+            it.categoryId == categoryId
+        } ?: return true
+
+        return com.example.util.ParentalControlManager
+            .isAdultContentName(parentCat.categoryName)
+    }
+
 
     fun isMovieProtectedInSearch(movie: VodMovie): Boolean {
         val app = getApplication<Application>()

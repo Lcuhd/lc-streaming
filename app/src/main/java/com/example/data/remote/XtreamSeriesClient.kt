@@ -182,6 +182,63 @@ class XtreamSeriesClient(
         }
     }
 
+    fun fetchAllSeries(
+        dns: String,
+        username: String,
+        password: String
+    ): SeriesLoadResult {
+        if (dns.isBlank() || username.isBlank() || password.isBlank()) {
+            return SeriesLoadResult.AuthError(
+                displayMessage = "Credenciais não configuradas para esta lista",
+                categoryId = ""
+            )
+        }
+
+        val safeHost = extractSafeHost(dns)
+
+        val url = try {
+            buildSeriesUrl(dns, username, password)
+        } catch (_: Exception) {
+            return SeriesLoadResult.NetworkError(
+                displayMessage = "Não foi possível construir a pesquisa de séries",
+                categoryId = ""
+            )
+        }
+
+        return when (val result = executeSeriesListRequest(url, safeHost, isDirect = false)) {
+            is SeriesFetchResponse.Success -> {
+                if (result.series.isEmpty()) {
+                    SeriesLoadResult.Empty(
+                        displayMessage = "Nenhuma série encontrada",
+                        categoryId = "",
+                        filterStrategyUsed = "Pesquisa geral de Séries"
+                    )
+                } else {
+                    SeriesLoadResult.Success(
+                        series = result.series,
+                        categoryId = "",
+                        filterStrategyUsed = "Pesquisa geral de Séries"
+                    )
+                }
+            }
+
+            is SeriesFetchResponse.AuthError -> {
+                SeriesLoadResult.AuthError(
+                    displayMessage = result.message,
+                    categoryId = ""
+                )
+            }
+
+            is SeriesFetchResponse.NetworkError -> {
+                SeriesLoadResult.NetworkError(
+                    displayMessage = result.message,
+                    categoryId = ""
+                )
+            }
+        }
+    }
+
+
     private fun executeFallbackSeries(
         dns: String,
         username: String,

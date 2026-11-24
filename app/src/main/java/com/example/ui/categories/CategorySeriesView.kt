@@ -92,6 +92,9 @@ fun CategorySeriesView(
     onBackClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onSeriesClick: (SeriesItem) -> Unit,
+    searchCatalogSeries: List<SeriesItem>? = null,
+    isLoadingSearchCatalog: Boolean = false,
+    onSearchCatalogNeeded: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val backButtonFocusRequester = remember { FocusRequester() }
@@ -121,6 +124,9 @@ fun CategorySeriesView(
                 onBackClick = onBackClick,
                 onRefreshClick = onRefreshClick,
                 onSeriesClick = onSeriesClick,
+                searchCatalogSeries = searchCatalogSeries,
+                isLoadingSearchCatalog = isLoadingSearchCatalog,
+                onSearchCatalogNeeded = onSearchCatalogNeeded,
                 backFocusRequester = backButtonFocusRequester
             )
         } else {
@@ -135,6 +141,9 @@ fun CategorySeriesView(
                 onBackClick = onBackClick,
                 onRefreshClick = onRefreshClick,
                 onSeriesClick = onSeriesClick,
+                searchCatalogSeries = searchCatalogSeries,
+                isLoadingSearchCatalog = isLoadingSearchCatalog,
+                onSearchCatalogNeeded = onSearchCatalogNeeded,
                 backFocusRequester = backButtonFocusRequester
             )
         }
@@ -157,6 +166,9 @@ private fun WideIntegratedSeriesView(
     onBackClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onSeriesClick: (SeriesItem) -> Unit,
+    searchCatalogSeries: List<SeriesItem>? = null,
+    isLoadingSearchCatalog: Boolean = false,
+    onSearchCatalogNeeded: (String) -> Unit = {},
     backFocusRequester: FocusRequester
 ) {
     var categorySearchQuery by remember { mutableStateOf("") }
@@ -167,9 +179,20 @@ private fun WideIntegratedSeriesView(
         else allCategories.filter { SearchUtils.matchesSearchQuery(it.categoryName, categorySearchQuery) }
     }
 
-    val filteredSeries = remember(seriesList, seriesSearchQuery) {
-        if (seriesSearchQuery.isBlank()) seriesList
-        else seriesList.filter { SearchUtils.matchesSearchQuery(it.name, seriesSearchQuery) }
+    LaunchedEffect(seriesSearchQuery, searchCatalogSeries == null) {
+        if (seriesSearchQuery.trim().length >= 2) {
+            onSearchCatalogNeeded(seriesSearchQuery)
+        }
+    }
+
+    val filteredSeries = remember(seriesList, seriesSearchQuery, searchCatalogSeries) {
+        if (seriesSearchQuery.isBlank()) {
+            seriesList
+        } else {
+            (searchCatalogSeries ?: seriesList).filter {
+                SearchUtils.matchesSearchQuery(it.name, seriesSearchQuery)
+            }
+        }
     }
     Column(
         modifier = Modifier
@@ -277,6 +300,9 @@ private fun WideIntegratedSeriesView(
                     )
 
                     when {
+                        seriesSearchQuery.trim().length >= 2 && isLoadingSearchCatalog -> {
+                            SeriesLoadingView(categoryName = "Pesquisa geral de Séries")
+                        }
                         isLoading && seriesList.isEmpty() -> {
                             SeriesLoadingView(categoryName = category.categoryName)
                         }
@@ -472,14 +498,28 @@ private fun MobileSeriesView(
     onBackClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onSeriesClick: (SeriesItem) -> Unit,
+    searchCatalogSeries: List<SeriesItem>? = null,
+    isLoadingSearchCatalog: Boolean = false,
+    onSearchCatalogNeeded: (String) -> Unit = {},
     backFocusRequester: FocusRequester
 ) {
     var isSearchActive by remember { mutableStateOf(false) }
     var searchQuery by remember(category.categoryId) { mutableStateOf("") }
 
-    val filteredSeries = remember(seriesList, searchQuery) {
-        if (searchQuery.isBlank()) seriesList
-        else seriesList.filter { SearchUtils.matchesSearchQuery(it.name, searchQuery) }
+    LaunchedEffect(searchQuery, searchCatalogSeries == null) {
+        if (searchQuery.trim().length >= 2) {
+            onSearchCatalogNeeded(searchQuery)
+        }
+    }
+
+    val filteredSeries = remember(seriesList, searchQuery, searchCatalogSeries) {
+        if (searchQuery.isBlank()) {
+            seriesList
+        } else {
+            (searchCatalogSeries ?: seriesList).filter {
+                SearchUtils.matchesSearchQuery(it.name, searchQuery)
+            }
+        }
     }
 
     Column(
@@ -624,6 +664,10 @@ private fun MobileSeriesView(
             contentAlignment = Alignment.TopCenter
         ) {
             when {
+                searchQuery.trim().length >= 2 && isLoadingSearchCatalog -> {
+                    SeriesLoadingView(categoryName = "Pesquisa geral de Séries")
+                }
+
                 isLoading && seriesList.isEmpty() -> {
                     SeriesLoadingView(categoryName = category.categoryName)
                 }

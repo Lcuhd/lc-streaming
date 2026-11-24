@@ -292,6 +292,25 @@ class DeviceRepository(
     /**
      * Consulta a lista de séries (action=get_series) pertencentes a uma categoria no servidor Xtream.
      */
+
+    suspend fun fetchAllSeriesForSearchOnline(
+        list: DeviceListModel
+    ): SeriesLoadResult = withContext(Dispatchers.IO) {
+        if (list.status != ListStatus.ACTIVE) {
+            return@withContext SeriesLoadResult.Error(
+                displayMessage = "Lista inativa. Pesquisa não permitida.",
+                categoryId = ""
+            )
+        }
+
+        xtreamSeriesClient.fetchAllSeries(
+            dns = list.dns,
+            username = list.username,
+            password = list.password
+        )
+    }
+
+
     suspend fun fetchSeriesForCategoryOnline(
         list: DeviceListModel,
         category: XtreamCategory
