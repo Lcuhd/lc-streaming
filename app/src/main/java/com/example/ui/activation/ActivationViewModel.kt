@@ -66,7 +66,11 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
         parentalProtectionDao = database.parentalProtectionDao()
     )
 
-    private val sessionUnlockedTargets = ConcurrentHashMap.newKeySet<String>()
+    private val _sessionUnlockedTargets = MutableStateFlow<Set<String>>(emptySet())
+    val sessionUnlockedTargets: StateFlow<Set<String>> = _sessionUnlockedTargets.asStateFlow()
+
+    private val _manualProtectionsCache = MutableStateFlow<Set<String>>(emptySet())
+    val manualProtectionsCache: StateFlow<Set<String>> = _manualProtectionsCache.asStateFlow()
 
     private val xtreamEpgClient = XtreamEpgClient()
     private val epgCache = ConcurrentHashMap<String, Pair<Long, ShortEpgState>>()
@@ -595,6 +599,7 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
                     }
 
                     refreshHomeContinueWatching()
+        updateManualProtectionsCache()
                 }
                 is LcAdminListsResponse.Error -> {
                     Log.w(
@@ -826,6 +831,15 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
      * Bloqueia o auto-open automático até que o usuário selecione uma lista explicitamente.
      */
     fun logoutCurrentList() {
+        restoreReviewSession?.let { restore ->
+            restoreReviewSession = null
+            resetLiveSearchCatalog()
+            restore()
+            _uiState.update {
+                it.copy(currentSection = AppScreenSection.ACTIVATION)
+            }
+            return
+        }
         Log.i(TAG, "Sair da lista atual acionado pelo usuário (Logout da sessão local).")
         userManualLoggedOut = true
         _uiState.update { state ->
@@ -877,15 +891,6 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
                 val result = repository.fetchAllLiveStreamsForSearchOnline(list)
 
                 if (_uiState.value.contentCategoriesState?.listId != listId ||
-        restoreReviewSession?.let { restore ->
-            restoreReviewSession = null
-            resetLiveSearchCatalog()
-            restore()
-            _uiState.update {
-                it.copy(currentSection = AppScreenSection.ACTIVATION)
-            }
-            return
-        }
                     liveSearchCatalogListId != listId) return@launch
 
                 when (result) {
@@ -966,6 +971,7 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
         refreshHomeContinueWatching()
+        updateManualProtectionsCache()
     }
 
     /**
@@ -2849,42 +2855,50 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
-        val liveExt = com.example.data.local.AppSettingsManager.getLiveStreamExtension(getApplication())
-        val liveFormat = com.example.data.local.AppSettingsManager.getLiveStreamFormat(getApplication())
+        viewModelScope.launch {
+            if (isChannelProtected(channel)) {
+                Log.w(TAG, "Tentativa de reproduzir canal protegido recusada: '${channel.name}'")
+                _uiState.update { it.copy(toastFeedback = "Canal protegido pelo Controle dos Pais") }
+                return@launch
+            }
 
-        // Construção dinâmica da URL de reprodução Xtream respeitando a preferência do usuário
-        val streamUrl = XtreamStreamUrlBuilder.buildLiveStreamUrl(
-            rawDns = currentList.dns,
-            username = currentList.username,
-            password = currentList.password,
-            streamId = channel.streamId,
-            containerExtension = liveExt
-        )
+            val liveExt = com.example.data.local.AppSettingsManager.getLiveStreamExtension(getApplication())
+            val liveFormat = com.example.data.local.AppSettingsManager.getLiveStreamFormat(getApplication())
 
-        Log.i(TAG, "LIVE_STREAM_FORMAT=$liveFormat (stream_id=${channel.streamId}, ext=.$liveExt) - '${channel.name}' da lista '${currentList.title}'")
-
-        val currentEpg = _uiState.value.channelEpgStates[channel.streamId]
-
-        _uiState.update { state ->
-            state.copy(
-                currentSection = AppScreenSection.LIVE_PLAYER,
-                livePlayerState = LivePlayerState(
-                    channel = channel,
-                    listId = currentList.id,
-                    listTitle = currentList.title,
-                    playbackUrl = streamUrl,
-                    isPlaying = false,
-                    isBuffering = true,
-                    errorMessage = null,
-                    showControls = true,
-                    epgState = currentEpg
-                )
+            // Construção dinâmica da URL de reprodução Xtream respeitando a preferência do usuário
+            val streamUrl = XtreamStreamUrlBuilder.buildLiveStreamUrl(
+                rawDns = currentList.dns,
+                username = currentList.username,
+                password = currentList.password,
+                streamId = channel.streamId,
+                containerExtension = liveExt
             )
-        }
 
-        // Caso o EPG do canal ainda não tenha sido consultado, dispara busca assíncrona
-        if (currentEpg == null || currentEpg.isLoading) {
-            onChannelFocused(channel.streamId)
+            Log.i(TAG, "LIVE_STREAM_FORMAT=$liveFormat (stream_id=${channel.streamId}, ext=.$liveExt) - '${channel.name}' da lista '${currentList.title}'")
+
+            val currentEpg = _uiState.value.channelEpgStates[channel.streamId]
+
+            _uiState.update { state ->
+                state.copy(
+                    currentSection = AppScreenSection.LIVE_PLAYER,
+                    livePlayerState = LivePlayerState(
+                        channel = channel,
+                        listId = currentList.id,
+                        listTitle = currentList.title,
+                        playbackUrl = streamUrl,
+                        isPlaying = false,
+                        isBuffering = true,
+                        errorMessage = null,
+                        showControls = true,
+                        epgState = currentEpg
+                    )
+                )
+            }
+
+            // Caso o EPG do canal ainda não tenha sido consultado, dispara busca assíncrona
+            if (currentEpg == null || currentEpg.isLoading) {
+                onChannelFocused(channel.streamId)
+            }
         }
     }
 
@@ -2945,7 +2959,8 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
-        val channelsList = catState?.liveStreamsState?.channels ?: emptyList()
+        val channelsList = (catState?.liveStreamsState?.channels ?: emptyList())
+            .filterNot { isChannelProtected(it) }
         if (channelsList.isEmpty()) {
             Log.w(TAG, "Troca de canal ignorada: lista de canais vazia na categoria")
             return
@@ -3114,19 +3129,231 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
     ): Boolean {
         val app = getApplication<Application>()
         if (!AppSettingsManager.isParentalControlEnabled(app)) return false
+        if (contentType == "LIVE" && protectionType == "CHANNEL") {
+            val state = _uiState.value
+            val categories = state.contentCategoriesState
+            val activeListId = categories?.listId
+                ?: state.selectedListId
+                ?: return true
 
+            val channel = categories?.liveStreamsState?.channels
+                ?.firstOrNull { it.streamId == targetId }
+                ?: _liveSearchCatalog.value
+                    ?.takeIf { it.first == activeListId }
+                    ?.second
+                    ?.firstOrNull { it.streamId == targetId }
+                ?: return true
+
+            return isChannelProtected(channel)
+        }
         val catState = _uiState.value.contentCategoriesState
         val listId = catState?.listId ?: _uiState.value.selectedListId ?: return false
         val key = "${listId}_${protectionType}_${contentType}_${targetId}"
 
         // Se já foi desbloqueado na sessão atual do app, libera o acesso
-        if (sessionUnlockedTargets.contains(key)) return false
+        if (_sessionUnlockedTargets.value.contains(key)) return false
 
         // 1. Checa detecção automática por palavras-chave de conteúdo adulto
         if (com.example.util.ParentalControlManager.isAdultContentName(name)) return true
 
         // 2. Checa se o item possui proteção manual salva no Room DB
         return repository.isContentProtected(listId, protectionType, contentType, targetId)
+    }
+
+    /**
+     * Valida se o PIN digitado corresponde ao PIN atual do Controle dos Pais.
+     */
+    fun verifyParentalPin(inputPin: String): Boolean {
+        val app = getApplication<Application>()
+        val currentPin = AppSettingsManager.getParentalPin(app)
+        return inputPin.trim() == currentPin.trim()
+    }
+
+    /**
+     * Retorna a lista de proteções manuais persistidas no Room DB para a lista ativa.
+     */
+    suspend fun getManualProtectionsForActiveList(): List<com.example.data.local.entity.ParentalProtectionEntity> {
+        val listId = _uiState.value.contentCategoriesState?.listId ?: _uiState.value.selectedListId ?: return emptyList()
+        return repository.getProtectionsForList(listId)
+    }
+
+    /**
+     * Adiciona ou remove uma proteção manual por categoria no Room DB.
+     */
+    fun toggleCategoryProtection(contentType: String, categoryId: String, enableProtection: Boolean) {
+        val catState = _uiState.value.contentCategoriesState
+        val listId = catState?.listId ?: _uiState.value.selectedListId ?: return
+
+        viewModelScope.launch {
+            val key = "${listId}_CATEGORY_${contentType}_${categoryId}"
+            if (enableProtection) {
+                repository.addParentalProtection(listId, "CATEGORY", contentType, categoryId)
+                _manualProtectionsCache.update { it + key }
+                Log.i(TAG, "Proteção manual ADICIONADA para Categoria: $contentType / $categoryId (lista=$listId)")
+            } else {
+                repository.removeParentalProtection(listId, "CATEGORY", contentType, categoryId)
+                _manualProtectionsCache.update { it - key }
+                Log.i(TAG, "Proteção manual REMOVIDA para Categoria: $contentType / $categoryId (lista=$listId)")
+            }
+            _uiState.update { it.copy(lastCheckedTimestamp = System.currentTimeMillis()) }
+        }
+    }
+
+    private var manualProtectionsLoadJob: Job? = null
+    private var manualProtectionsLoadedListId: String? = null
+
+    fun updateManualProtectionsCache() {
+        manualProtectionsLoadJob?.cancel()
+
+        val listId = _uiState.value.contentCategoriesState?.listId
+            ?: _uiState.value.selectedListId
+
+        manualProtectionsLoadedListId = null
+
+        _uiState.update {
+            it.copy(
+                parentalProtectionsLoadState =
+                    ParentalProtectionsLoadState.LOADING
+            )
+        }
+
+        _manualProtectionsCache.value = emptySet()
+
+        if (listId == null) {
+            _uiState.update {
+                it.copy(
+                    parentalProtectionsLoadState =
+                        ParentalProtectionsLoadState.NOT_LOADED
+                )
+            }
+            return
+        }
+
+        manualProtectionsLoadJob = viewModelScope.launch {
+            try {
+                val protections = repository.getProtectionsForList(listId)
+
+                val currentListId =
+                    _uiState.value.contentCategoriesState?.listId
+                        ?: _uiState.value.selectedListId
+
+                if (currentListId != listId) return@launch
+
+                _manualProtectionsCache.value =
+                    protections.map { it.id }.toSet()
+
+                manualProtectionsLoadedListId = listId
+
+                _uiState.update {
+                    it.copy(
+                        parentalProtectionsLoadState =
+                            ParentalProtectionsLoadState.LOADED
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                val currentListId =
+                    _uiState.value.contentCategoriesState?.listId
+                        ?: _uiState.value.selectedListId
+
+                if (currentListId != listId) return@launch
+
+                _uiState.update {
+                    it.copy(
+                        parentalProtectionsLoadState =
+                            ParentalProtectionsLoadState.ERROR
+                    )
+                }
+            }
+        }
+    }
+
+    private fun areManualProtectionsReady(listId: String): Boolean {
+        return _uiState.value.parentalProtectionsLoadState ==
+                ParentalProtectionsLoadState.LOADED &&
+                manualProtectionsLoadedListId == listId
+    }
+
+    fun isCategoryProtected(category: XtreamCategory): Boolean {
+        val app = getApplication<Application>()
+        if (!AppSettingsManager.isParentalControlEnabled(app)) return false
+
+        val catState = _uiState.value.contentCategoriesState
+        val listId = catState?.listId
+            ?: _uiState.value.selectedListId
+            ?: return true
+
+        if (!areManualProtectionsReady(listId)) return true
+
+        val key = "${listId}_CATEGORY_${category.type.name}_${category.categoryId}"
+
+        if (_sessionUnlockedTargets.value.contains(key)) return false
+
+        if (com.example.util.ParentalControlManager.isAdultContentName(category.categoryName)) return true
+
+        return _manualProtectionsCache.value.contains(key)
+    }
+
+    fun isChannelProtected(channel: LiveStreamChannel): Boolean {
+        val app = getApplication<Application>()
+        if (!AppSettingsManager.isParentalControlEnabled(app)) return false
+
+        val catState = _uiState.value.contentCategoriesState
+        val listId = catState?.listId
+            ?: _uiState.value.selectedListId
+            ?: return true
+
+        if (!areManualProtectionsReady(listId)) return true
+
+        val channelKey = "${listId}_CHANNEL_LIVE_${channel.streamId}"
+        if (_sessionUnlockedTargets.value.contains(channelKey)) return false
+
+        if (channel.categoryId.isNotBlank()) {
+            val catKey = "${listId}_CATEGORY_LIVE_${channel.categoryId}"
+            if (_sessionUnlockedTargets.value.contains(catKey)) {
+                // Categoria pai desbloqueada na sessão
+            } else {
+                val parentCat = catState?.liveCategories?.firstOrNull {
+                    it.categoryId == channel.categoryId
+                }
+                if (parentCat != null) {
+                    if (isCategoryProtected(parentCat)) return true
+                } else if (_manualProtectionsCache.value.contains(catKey)) {
+                    return true
+                }
+            }
+        }
+
+        if (com.example.util.ParentalControlManager.isAdultContentName(channel.name)) return true
+
+        return _manualProtectionsCache.value.contains(channelKey)
+    }
+
+    fun isChannelProtectedInSearch(channel: LiveStreamChannel): Boolean {
+        val app = getApplication<Application>()
+        if (!AppSettingsManager.isParentalControlEnabled(app)) return false
+
+        val state = _uiState.value
+        val catState = state.contentCategoriesState
+        val listId = catState?.listId ?: state.selectedListId ?: return true
+
+        if (!areManualProtectionsReady(listId)) return true
+
+        if (com.example.util.ParentalControlManager.isAdultContentName(channel.name)) return true
+
+        val channelKey = "${listId}_CHANNEL_LIVE_${channel.streamId}"
+        if (_manualProtectionsCache.value.contains(channelKey)) return true
+
+        if (channel.categoryId.isNotBlank()) {
+            val catKey = "${listId}_CATEGORY_LIVE_${channel.categoryId}"
+            if (_manualProtectionsCache.value.contains(catKey)) return true
+
+            val parentCat = catState?.liveCategories?.firstOrNull { it.categoryId == channel.categoryId }
+            if (parentCat != null && com.example.util.ParentalControlManager.isAdultContentName(parentCat.categoryName)) return true
+        }
+
+        return false
     }
 
     /**
@@ -3146,7 +3373,8 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
             val catState = _uiState.value.contentCategoriesState
             val listId = catState?.listId ?: _uiState.value.selectedListId ?: ""
             val key = "${listId}_${protectionType}_${contentType}_${targetId}"
-            sessionUnlockedTargets.add(key)
+            _sessionUnlockedTargets.update { it + key }
+            _uiState.update { it.copy(lastCheckedTimestamp = System.currentTimeMillis()) }
             return true
         } else {
             _uiState.update { it.copy(toastFeedback = "PIN incorreto") }

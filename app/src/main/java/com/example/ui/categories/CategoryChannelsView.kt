@@ -37,12 +37,14 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import com.example.domain.model.VIRTUAL_FAVORITES_CATEGORY_ID
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -124,6 +126,8 @@ fun CategoryChannelsView(
     onChannelFocused: ((streamId: String) -> Unit)? = null,
     onIsFavorite: (suspend (String) -> Boolean)? = null,
     onToggleFavorite: (suspend (String) -> Boolean)? = null,
+    isCategoryProtected: ((XtreamCategory) -> Boolean)? = null,
+    isChannelProtected: ((LiveStreamChannel) -> Boolean)? = null,
     modifier: Modifier = Modifier
 ) {
     val backButtonFocusRequester = remember { FocusRequester() }
@@ -160,6 +164,8 @@ fun CategoryChannelsView(
                 onChannelFocused = onChannelFocused,
                 onIsFavorite = onIsFavorite,
                 onToggleFavorite = onToggleFavorite,
+                isCategoryProtected = isCategoryProtected,
+                isChannelProtected = isChannelProtected,
                 backFocusRequester = backButtonFocusRequester
             )
         } else {
@@ -180,6 +186,8 @@ fun CategoryChannelsView(
                 onChannelFocused = onChannelFocused,
                 onIsFavorite = onIsFavorite,
                 onToggleFavorite = onToggleFavorite,
+                isCategoryProtected = isCategoryProtected,
+                isChannelProtected = isChannelProtected,
                 backFocusRequester = backButtonFocusRequester
             )
         }
@@ -210,12 +218,15 @@ private fun WideThreePaneChannelsView(
     onChannelFocused: ((streamId: String) -> Unit)?,
     onIsFavorite: (suspend (String) -> Boolean)? = null,
     onToggleFavorite: (suspend (String) -> Boolean)? = null,
+    isCategoryProtected: ((XtreamCategory) -> Boolean)? = null,
+    isChannelProtected: ((LiveStreamChannel) -> Boolean)? = null,
     backFocusRequester: FocusRequester
 ) {
     var focusedChannel by remember(category.categoryId, channels) {
         mutableStateOf(channels.firstOrNull())
     }
     var previewStreamUrl by remember { mutableStateOf<String?>(null) }
+    val isCatProtected = isCategoryProtected?.invoke(category) == true
 
     var categorySearchQuery by remember { mutableStateOf("") }
     var channelSearchQuery by remember(category.categoryId) { mutableStateOf("") }
@@ -231,15 +242,39 @@ private fun WideThreePaneChannelsView(
             onSearchCatalogNeeded(channelSearchQuery)
         }
     }
-    val filteredChannels = remember(channels, channelSearchQuery, searchCatalogChannels) {
-        if (channelSearchQuery.isBlank()) channels
-        else (searchCatalogChannels ?: channels).filter { SearchUtils.matchesSearchQuery(it.name, channelSearchQuery) }
+    val filteredChannels = remember(channels, channelSearchQuery, searchCatalogChannels, category.categoryId, isCatProtected, isChannelProtected) {
+        if (isCatProtected) {
+            emptyList()
+        } else if (category.categoryId == VIRTUAL_FAVORITES_CATEGORY_ID) {
+            val baseList = if (channelSearchQuery.isBlank()) channels else (searchCatalogChannels ?: channels)
+            baseList.filter { channel ->
+                val isChProtected = isChannelProtected?.invoke(channel) == true
+                if (isChProtected) {
+                    false
+                } else {
+                    if (channelSearchQuery.isBlank()) true
+                    else SearchUtils.matchesSearchQuery(channel.name, channelSearchQuery)
+                }
+            }
+        } else if (channelSearchQuery.isNotBlank()) {
+            val baseList = searchCatalogChannels ?: channels
+            baseList.filter { channel ->
+                val isChProtected = isChannelProtected?.invoke(channel) == true
+                if (isChProtected) {
+                    false
+                } else {
+                    SearchUtils.matchesSearchQuery(channel.name, channelSearchQuery)
+                }
+            }
+        } else {
+            channels
+        }
     }
 
     // Debounce de 700ms para iniciar a reprodução do preview de vídeo ao navegar pelo D-pad
-    LaunchedEffect(focusedChannel, activeList) {
+    LaunchedEffect(focusedChannel, activeList, isCatProtected) {
         previewStreamUrl = null
-        if (focusedChannel != null && activeList != null && activeList.dns.isNotBlank()) {
+        if (focusedChannel != null && !isCatProtected && (isChannelProtected?.invoke(focusedChannel!!) != true) && activeList != null && activeList.dns.isNotBlank()) {
             delay(700)
             val url = XtreamStreamUrlBuilder.buildLiveStreamUrl(
                 rawDns = activeList.dns,
@@ -373,6 +408,46 @@ private fun WideThreePaneChannelsView(
                                 CircularProgressIndicator(color = TvSecondaryBlue, strokeWidth = 2.dp, modifier = Modifier.size(32.dp))
                             }
                         }
+                        isCatProtected -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(AppCorners.md)
+                                    .tvFocusable(
+                                        shape = AppCorners.md,
+                                        focusBorderColor = TvFocusBorder,
+                                        focusedScale = 1.02f,
+                                        onClick = { onSelectCategory?.invoke(category) }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(16.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = null,
+                                        tint = TvSecondaryBlue,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Text(
+                                        text = "🔒 Conteúdo protegido!",
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Pressione OK para liberar com PIN",
+                                        color = TvTextMuted,
+                                        fontSize = 12.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
                         filteredChannels.isEmpty() -> {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(
@@ -389,6 +464,7 @@ private fun WideThreePaneChannelsView(
                             ) {
                                 itemsIndexed(items = filteredChannels, key = { index: Int, channel: LiveStreamChannel -> "${channel.streamId}_$index" }) { index: Int, channel: LiveStreamChannel ->
                                     val isFocused = focusedChannel?.streamId == channel.streamId
+                                    val isChProtected = isChannelProtected?.invoke(channel) == true
 
                                     Box(
                                         modifier = Modifier
@@ -427,7 +503,14 @@ private fun WideThreePaneChannelsView(
                                                     .background(Color(0xFF142033)),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                if (!channel.streamIcon.isNullOrBlank()) {
+                                                if (isChProtected) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Lock,
+                                                        contentDescription = null,
+                                                        tint = TvSecondaryBlue,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                } else if (!channel.streamIcon.isNullOrBlank()) {
                                                     AsyncImage(
                                                         model = channel.streamIcon,
                                                         contentDescription = null,
@@ -461,7 +544,7 @@ private fun WideThreePaneChannelsView(
                                                         )
                                                     }
                                                     Text(
-                                                        text = channel.name,
+                                                        text = if (isChProtected) "🔒 Conteúdo protegido!" else channel.name,
                                                         color = Color.White,
                                                         fontSize = 13.sp,
                                                         fontWeight = FontWeight.Bold,
@@ -470,11 +553,21 @@ private fun WideThreePaneChannelsView(
                                                     )
                                                 }
 
-                                                val epg = epgStates[channel.streamId]
-                                                if (epg?.hasEpg == true && epg.currentProgram != null) {
+                                                if (!isChProtected) {
+                                                    val epg = epgStates[channel.streamId]
+                                                    if (epg?.hasEpg == true && epg.currentProgram != null) {
+                                                        Text(
+                                                            text = epg.currentProgram!!.title,
+                                                            color = StatusActiveText,
+                                                            fontSize = 10.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                } else {
                                                     Text(
-                                                        text = epg.currentProgram!!.title,
-                                                        color = StatusActiveText,
+                                                        text = "Bloqueado pelo Controle dos Pais",
+                                                        color = TvTextMuted,
                                                         fontSize = 10.sp,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
@@ -500,7 +593,8 @@ private fun WideThreePaneChannelsView(
                     .border(1.dp, TvSurfaceVariant, AppCorners.lg)
                     .padding(AppSpacing.lg)
             ) {
-                if (focusedChannel != null) {
+                val isFocusedChProtected = isCatProtected || (focusedChannel != null && isChannelProtected?.invoke(focusedChannel!!) == true)
+                if (focusedChannel != null && !isFocusedChProtected) {
                     val curChannel = focusedChannel!!
                     val epg = epgStates[curChannel.streamId]
 
@@ -744,10 +838,13 @@ private fun MobileChannelsView(
     onChannelFocused: ((streamId: String) -> Unit)?,
     onIsFavorite: (suspend (String) -> Boolean)? = null,
     onToggleFavorite: (suspend (String) -> Boolean)? = null,
+    isCategoryProtected: ((XtreamCategory) -> Boolean)? = null,
+    isChannelProtected: ((LiveStreamChannel) -> Boolean)? = null,
     backFocusRequester: FocusRequester
 ) {
     var isSearchActive by remember { mutableStateOf(false) }
     var searchQuery by remember(category.categoryId) { mutableStateOf("") }
+    val isCatProtected = isCategoryProtected?.invoke(category) == true
 
     LaunchedEffect(searchQuery) {
         if (searchQuery.trim().length >= 2) {
@@ -755,9 +852,33 @@ private fun MobileChannelsView(
             onSearchCatalogNeeded(searchQuery)
         }
     }
-    val filteredChannels = remember(channels, searchQuery, searchCatalogChannels) {
-        if (searchQuery.isBlank()) channels
-        else (searchCatalogChannels ?: channels).filter { SearchUtils.matchesSearchQuery(it.name, searchQuery) }
+    val filteredChannels = remember(channels, searchQuery, searchCatalogChannels, category.categoryId, isCatProtected, isChannelProtected) {
+        if (isCatProtected) {
+            emptyList()
+        } else if (category.categoryId == VIRTUAL_FAVORITES_CATEGORY_ID) {
+            val baseList = if (searchQuery.isBlank()) channels else (searchCatalogChannels ?: channels)
+            baseList.filter { channel ->
+                val isChProtected = isChannelProtected?.invoke(channel) == true
+                if (isChProtected) {
+                    false
+                } else {
+                    if (searchQuery.isBlank()) true
+                    else SearchUtils.matchesSearchQuery(channel.name, searchQuery)
+                }
+            }
+        } else if (searchQuery.isNotBlank()) {
+            val baseList = searchCatalogChannels ?: channels
+            baseList.filter { channel ->
+                val isChProtected = isChannelProtected?.invoke(channel) == true
+                if (isChProtected) {
+                    false
+                } else {
+                    SearchUtils.matchesSearchQuery(channel.name, searchQuery)
+                }
+            }
+        } else {
+            channels
+        }
     }
 
     Column(
@@ -905,6 +1026,41 @@ private fun MobileChannelsView(
                 isLoading && channels.isEmpty() -> {
                     ChannelsLoadingView(categoryName = category.categoryName)
                 }
+                isCatProtected -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectCategory?.invoke(category) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(16.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = TvSecondaryBlue,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Text(
+                                text = "🔒 Conteúdo protegido!",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "Toque para liberar com PIN",
+                                color = TvTextMuted,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
                 errorMessage != null && channels.isEmpty() -> {
                     ChannelsErrorView(
                         errorMessage = errorMessage,
@@ -928,7 +1084,8 @@ private fun MobileChannelsView(
                         onChannelClick = onChannelClick,
                         onChannelFocused = onChannelFocused,
                         onIsFavorite = onIsFavorite,
-                        onToggleFavorite = onToggleFavorite
+                        onToggleFavorite = onToggleFavorite,
+                        isChannelProtected = isChannelProtected
                     )
                 }
             }
@@ -1226,7 +1383,8 @@ private fun ChannelsGridView(
     onChannelClick: (LiveStreamChannel) -> Unit,
     onChannelFocused: ((streamId: String) -> Unit)?,
     onIsFavorite: (suspend (String) -> Boolean)? = null,
-    onToggleFavorite: (suspend (String) -> Boolean)? = null
+    onToggleFavorite: (suspend (String) -> Boolean)? = null,
+    isChannelProtected: ((LiveStreamChannel) -> Boolean)? = null
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1237,6 +1395,7 @@ private fun ChannelsGridView(
             items = channels,
             key = { index, channel -> "${channel.streamId}_$index" }
         ) { index, channel ->
+            val isProtected = isChannelProtected?.invoke(channel) == true
             ChannelCardItem(
                 channel = channel,
                 index = index,
@@ -1244,7 +1403,8 @@ private fun ChannelsGridView(
                 onClick = { onChannelClick(channel) },
                 onFocus = { onChannelFocused?.invoke(channel.streamId) },
                 onIsFavorite = onIsFavorite,
-                onToggleFavorite = onToggleFavorite
+                onToggleFavorite = onToggleFavorite,
+                isProtected = isProtected
             )
         }
     }
@@ -1258,13 +1418,14 @@ private fun ChannelCardItem(
     onClick: () -> Unit,
     onFocus: () -> Unit,
     onIsFavorite: (suspend (String) -> Boolean)? = null,
-    onToggleFavorite: (suspend (String) -> Boolean)? = null
+    onToggleFavorite: (suspend (String) -> Boolean)? = null,
+    isProtected: Boolean = false
 ) {
     var isFavorite by remember(channel.streamId) { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(channel.streamId) {
-        if (onIsFavorite != null) {
+        if (onIsFavorite != null && !isProtected) {
             try {
                 isFavorite = onIsFavorite(channel.streamId)
             } catch (_: Exception) {}
@@ -1322,7 +1483,14 @@ private fun ChannelCardItem(
                     .background(Color(0xFF142033)),
                 contentAlignment = Alignment.Center
             ) {
-                if (!channel.streamIcon.isNullOrBlank()) {
+                if (isProtected) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = TvSecondaryBlue,
+                        modifier = Modifier.size(20.dp)
+                    )
+                } else if (!channel.streamIcon.isNullOrBlank()) {
                     AsyncImage(
                         model = channel.streamIcon,
                         contentDescription = "Logo do canal ${channel.name}",
@@ -1350,7 +1518,7 @@ private fun ChannelCardItem(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = channel.name,
+                        text = if (isProtected) "🔒 Conteúdo protegido!" else channel.name,
                         color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
@@ -1375,79 +1543,73 @@ private fun ChannelCardItem(
 
                 Spacer(modifier = Modifier.height(3.dp))
 
-                when {
-                    epgState?.isLoading == true -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(10.dp),
-                                color = TvSecondaryBlue,
-                                strokeWidth = 1.5.dp
-                            )
+                if (!isProtected) {
+                    when {
+                        epgState?.isLoading == true -> {
                             Text(
-                                text = "Buscando programação...",
+                                text = "Carregando guia EPG...",
                                 color = TvTextMuted,
                                 fontSize = 11.sp
                             )
                         }
-                    }
-                    epgState?.hasEpg == true -> {
-                        val current = epgState.currentProgram
-                        if (current != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = current.title,
-                                    color = StatusActiveText,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (current.timeRangeFormatted.isNotBlank()) {
-                                    Text(
-                                        text = "• ${current.timeRangeFormatted}",
-                                        color = TvTextMuted,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                            }
+                        epgState?.hasEpg == true && epgState.currentProgram != null -> {
+                            Text(
+                                text = epgState.currentProgram!!.title,
+                                color = StatusActiveText,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = "Sem guia EPG disponível",
+                                color = TvTextMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
-                    else -> {
-                        Text(
-                            text = "Sem guia EPG disponível",
-                            color = TvTextMuted,
-                            fontSize = 11.sp
-                        )
-                    }
+                } else {
+                    Text(
+                        text = "Bloqueado pelo Controle dos Pais",
+                        color = TvTextMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
-            if (onToggleFavorite != null) {
+            if (!isProtected) {
                 Box(
                     modifier = Modifier
                         .size(36.dp)
-                        .clip(CircleShape)
-                        .background(if (isFavorite) Color(0x33FF3D71) else Color(0x11FFFFFF))
-                        .clickable {
-                            coroutineScope.launch {
-                                try {
-                                    isFavorite = onToggleFavorite(channel.streamId)
-                                } catch (_: Exception) {}
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isFavorite) Color(0x33FF3D71) else TvSurface)
+                        .border(1.dp, if (isFavorite) Color(0xFFFF3D71) else TvSurfaceVariant, RoundedCornerShape(8.dp))
+                        .tvFocusable(
+                            shape = RoundedCornerShape(8.dp),
+                            focusBorderColor = Color.White,
+                            onClick = {
+                                coroutineScope.launch {
+                                    if (onToggleFavorite != null) {
+                                        try {
+                                            isFavorite = onToggleFavorite(channel.streamId)
+                                        } catch (_: Exception) {}
+                                    } else {
+                                        isFavorite = !isFavorite
+                                    }
+                                }
                             }
-                        },
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                         contentDescription = "Favoritar canal",
-                        tint = if (isFavorite) Color(0xFFFF3D71) else TvTextMuted,
+                        tint = if (isFavorite) Color(0xFFFF3D71) else TvTextSecondary,
                         modifier = Modifier.size(18.dp)
                     )
                 }

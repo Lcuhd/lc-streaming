@@ -45,6 +45,13 @@ enum class AppScreenSection {
     LIVE_PLAYER
 }
 
+enum class ParentalProtectionsLoadState {
+    NOT_LOADED,
+    LOADING,
+    LOADED,
+    ERROR
+}
+
 data class ActivationUiState(
     val deviceId: String = "--:--:--:--:--:--",
     val key: String = "------",
@@ -55,6 +62,7 @@ data class ActivationUiState(
     val lastFeedbackMessage: String? = null,
     val showSystemInfoModal: Boolean = false,
     val isResolvingStartupRoute: Boolean = true,
+    val parentalProtectionsLoadState: ParentalProtectionsLoadState = ParentalProtectionsLoadState.NOT_LOADED,
 
     // Seção atual da aplicação (Identificação, Minhas Listas, Categorias ou Player de TV)
     val currentSection: AppScreenSection = AppScreenSection.ACTIVATION,

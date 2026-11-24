@@ -30,7 +30,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import coil.compose.AsyncImage
 import com.example.ui.activation.HomeContinueItem
 import com.example.ui.activation.HomeRecentItem
@@ -90,7 +93,6 @@ import androidx.compose.ui.platform.testTag
 import com.example.util.AppTimeFormatter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -137,6 +139,8 @@ fun CategoriesScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val liveSearchCatalog by viewModel.liveSearchCatalog.collectAsStateWithLifecycle()
     val isLoadingLiveSearchCatalog by viewModel.isLoadingLiveSearchCatalog.collectAsStateWithLifecycle()
+    val unlockedTargets by viewModel.sessionUnlockedTargets.collectAsStateWithLifecycle()
+    val manualProtections by viewModel.manualProtectionsCache.collectAsStateWithLifecycle()
     val categoriesState = uiState.contentCategoriesState
     val snackbarHostState = remember { SnackbarHostState() }
     val initialFocusRequester = remember { FocusRequester() }
@@ -149,7 +153,7 @@ fun CategoriesScreen(
     var showPinPromptDialog by remember { mutableStateOf(false) }
     var pinPromptInput by remember { mutableStateOf("") }
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var pendingTargetKey by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingTargetKey by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
     fun executeWithParentalCheck(
@@ -163,7 +167,7 @@ fun CategoriesScreen(
             val isProtected = viewModel.isContentProtected(protectionType, contentType, targetId, name)
             if (isProtected) {
                 pendingAction = action
-                pendingTargetKey = Pair(protectionType, targetId)
+                pendingTargetKey = Triple(protectionType, contentType, targetId)
                 pinPromptInput = ""
                 showPinPromptDialog = true
             } else {
@@ -472,6 +476,48 @@ fun CategoriesScreen(
                 CategoryType.LIVE -> {
                     val activeList = uiState.lists.firstOrNull { it.id == categoriesState.listId } ?: uiState.lists.firstOrNull()
 
+                    val parentalEnabled =
+                        com.example.data.local.AppSettingsManager
+                            .isParentalControlEnabled(LocalContext.current)
+
+                    val rawStreams = categoriesState.liveStreamsState
+
+                    val filteredStreams = remember(
+                        rawStreams,
+                        parentalEnabled,
+                        manualProtections,
+                        unlockedTargets,
+                        uiState.parentalProtectionsLoadState,
+                        categoriesState.listId,
+                        categoriesState.liveCategories
+                    ) {
+                        rawStreams?.copy(
+                            channels = rawStreams.channels.filterNot {
+                                viewModel.isChannelProtected(it)
+                            }
+                        )
+                    }
+
+                    val rawSearchChannels = liveSearchCatalog
+                        ?.takeIf { it.first == categoriesState.listId }
+                        ?.second
+
+                    val filteredSearchChannels = remember(
+                        rawSearchChannels,
+                        rawStreams,
+                        parentalEnabled,
+                        manualProtections,
+                        unlockedTargets,
+                        uiState.parentalProtectionsLoadState,
+                        categoriesState.listId,
+                        categoriesState.liveCategories
+                    ) {
+                        (rawSearchChannels ?: rawStreams?.channels.orEmpty())
+                            .filterNot {
+                                viewModel.isChannelProtectedInSearch(it)
+                            }
+                    }
+
                     CategoryChannelsView(
                         category = selectedCat,
                         allCategories = displayLiveCategories,
@@ -481,8 +527,8 @@ fun CategoriesScreen(
                                 viewModel.openCategory(newCat)
                             }
                         },
-                        streamsState = categoriesState.liveStreamsState,
-                       searchCatalogChannels = liveSearchCatalog?.takeIf { it.first == categoriesState.listId }?.second,
+                        streamsState = filteredStreams,
+                        searchCatalogChannels = filteredSearchChannels,
                        onSearchCatalogNeeded = viewModel::ensureLiveSearchCatalog,
                         channelEpgStates = uiState.channelEpgStates,
                         listTitle = categoriesState.listTitle,
@@ -500,7 +546,17 @@ fun CategoriesScreen(
                             viewModel.onChannelFocused(streamId)
                         },
                         onIsFavorite = { id -> viewModel.isContentFavorite("LIVE", id) },
-                        onToggleFavorite = { id -> viewModel.toggleFavorite("LIVE", id) }
+                        onToggleFavorite = { id -> viewModel.toggleFavorite("LIVE", id) },
+                        isCategoryProtected = { cat ->
+                            unlockedTargets
+                            manualProtections
+                            viewModel.isCategoryProtected(cat)
+                        },
+                        isChannelProtected = { ch ->
+                            unlockedTargets
+                            manualProtections
+                            viewModel.isChannelProtected(ch)
+                        }
                     )
                 }
             }
@@ -993,7 +1049,13 @@ fun CategoriesScreen(
                         )
                         androidx.compose.foundation.text.BasicTextField(
                             value = pinPromptInput,
-                            onValueChange = { if (it.length <= 4) pinPromptInput = it },
+                            onValueChange = { newValue ->
+                                if (newValue.length <= 4 && newValue.all { it.isDigit() }) {
+                                    pinPromptInput = newValue
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(44.dp)
@@ -1015,7 +1077,7 @@ fun CategoriesScreen(
                         onClick = {
                             val targetKey = pendingTargetKey
                             val success = if (targetKey != null) {
-                                viewModel.unlockContentWithPin(targetKey.first, "LIVE", targetKey.second, pinPromptInput)
+                                viewModel.unlockContentWithPin(targetKey.first, targetKey.second, targetKey.third, pinPromptInput)
                             } else {
                                 viewModel.unlockContentWithPin("CATEGORY", "LIVE", "ANY", pinPromptInput)
                             }

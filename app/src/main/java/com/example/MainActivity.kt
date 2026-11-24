@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -81,7 +82,10 @@ class MainActivity : ComponentActivity() {
                             AppScreenSection.LIVE_PLAYER -> {
                                 val playerState = uiState.livePlayerState
                                 if (playerState != null) {
-                                    val liveChannels = uiState.contentCategoriesState?.liveStreamsState?.channels ?: emptyList()
+                                    val rawLiveChannels = uiState.contentCategoriesState?.liveStreamsState?.channels ?: emptyList()
+                                    val liveChannels = remember(rawLiveChannels, uiState.lastCheckedTimestamp) {
+                                        rawLiveChannels.filter { !activationViewModel.isChannelProtected(it) }
+                                    }
                                     LivePlayerScreen(
                                         playerState = playerState,
                                         categoryChannels = liveChannels,

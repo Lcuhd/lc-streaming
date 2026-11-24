@@ -49,6 +49,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +74,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.runtime.produceState
+import com.example.data.local.entity.ParentalProtectionEntity
+import com.example.domain.model.CategoryType
+import com.example.domain.model.VIRTUAL_FAVORITES_CATEGORY_ID
+import com.example.util.ParentalControlManager
 import com.example.R
 import com.example.data.local.AppSettingsManager
 import com.example.domain.model.ListStatus
@@ -123,6 +136,8 @@ fun SettingsScreen(
     var showToggleParentalDialog by remember { mutableStateOf(false) }
     var showChangePinDialog by remember { mutableStateOf(false) }
     var showParentalManagementModal by remember { mutableStateOf(false) }
+    var showParentalPinAuthModal by remember { mutableStateOf(false) }
+    var parentalPinInput by remember { mutableStateOf("") }
     var selectedSection by remember { mutableStateOf(SettingsSection.GENERAL) }
     var selectedMobileSection by remember { mutableStateOf<SettingsSection?>(null) }
 
@@ -150,6 +165,8 @@ fun SettingsScreen(
             selectedMobileSection = null
         } else if (showParentalManagementModal) {
             showParentalManagementModal = false
+        } else if (showParentalPinAuthModal) {
+            showParentalPinAuthModal = false
         } else if (showChangePinDialog) {
             showChangePinDialog = false
         } else if (showToggleParentalDialog) {
@@ -240,7 +257,7 @@ fun SettingsScreen(
                     onLogoutList = { showLogoutDialog = true },
                     onToggleParental = { showToggleParentalDialog = true },
                     onChangePin = { showChangePinDialog = true },
-                    onOpenParentalManagement = { showParentalManagementModal = true },
+                    onOpenParentalManagement = { parentalPinInput = ""; showParentalPinAuthModal = true },
                     appVersionName = appVersionName,
                     uiState = uiState,
                     modifier = Modifier.fillMaxWidth().weight(1f)
@@ -293,7 +310,7 @@ fun SettingsScreen(
                     onLogoutList = { showLogoutDialog = true },
                     onToggleParental = { showToggleParentalDialog = true },
                     onChangePin = { showChangePinDialog = true },
-                    onOpenParentalManagement = { showParentalManagementModal = true },
+                    onOpenParentalManagement = { parentalPinInput = ""; showParentalPinAuthModal = true },
                     appVersionName = appVersionName,
                     uiState = uiState,
                     viewModel = viewModel,
@@ -325,7 +342,13 @@ fun SettingsScreen(
                         )
                         androidx.compose.foundation.text.BasicTextField(
                             value = pinInput,
-                            onValueChange = { if (it.length <= 4) pinInput = it },
+                            onValueChange = { newValue ->
+                                if (newValue.length <= 4 && newValue.all { it.isDigit() }) {
+                                    pinInput = newValue
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(44.dp)
@@ -383,7 +406,13 @@ fun SettingsScreen(
                         Text(text = "PIN Atual:", color = TvTextSecondary, fontSize = 12.sp)
                         androidx.compose.foundation.text.BasicTextField(
                             value = currentPinInput,
-                            onValueChange = { if (it.length <= 4) currentPinInput = it },
+                            onValueChange = { newValue ->
+                                if (newValue.length <= 4 && newValue.all { it.isDigit() }) {
+                                    currentPinInput = newValue
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(40.dp)
@@ -397,7 +426,13 @@ fun SettingsScreen(
                         Text(text = "Novo PIN (4 dígitos):", color = TvTextSecondary, fontSize = 12.sp)
                         androidx.compose.foundation.text.BasicTextField(
                             value = newPinInput,
-                            onValueChange = { if (it.length <= 4) newPinInput = it },
+                            onValueChange = { newValue ->
+                                if (newValue.length <= 4 && newValue.all { it.isDigit() }) {
+                                    newPinInput = newValue
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(40.dp)
@@ -411,7 +446,13 @@ fun SettingsScreen(
                         Text(text = "Confirmar Novo PIN:", color = TvTextSecondary, fontSize = 12.sp)
                         androidx.compose.foundation.text.BasicTextField(
                             value = confirmPinInput,
-                            onValueChange = { if (it.length <= 4) confirmPinInput = it },
+                            onValueChange = { newValue ->
+                                if (newValue.length <= 4 && newValue.all { it.isDigit() }) {
+                                    confirmPinInput = newValue
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(40.dp)
@@ -443,35 +484,336 @@ fun SettingsScreen(
             )
         }
 
-        // Modal para Gerenciar Conteúdo Protegido
-        if (showParentalManagementModal) {
+        // Modal de Autenticação por PIN antes de acessar o gerenciamento
+        if (showParentalPinAuthModal) {
             AlertDialog(
-                onDismissRequest = { showParentalManagementModal = false },
+                onDismissRequest = { showParentalPinAuthModal = false },
                 containerColor = TvSurface,
                 title = {
-                    Text(
-                        text = "Conteúdo Protegido",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = TvSecondaryBlue
+                        )
+                        Text(
+                            text = "Controle dos Pais",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Categorias e canais contendo termos adultos (ex: 18+, XXX, Adultos) são bloqueados automaticamente pelo sistema do Controle dos Pais.",
+                            text = "Digite o PIN numérico de 4 dígitos para acessar o gerenciamento de categorias protegidas:",
                             color = TvTextSecondary,
                             fontSize = 13.sp
                         )
-                        Text(
-                            text = "Para bloquear ou liberar categorias/canais específicos, você também pode utilizar a proteção direta durante a navegação das seções de TV, Filmes e Séries.",
-                            color = TvTextMuted,
-                            fontSize = 12.sp
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = parentalPinInput,
+                            onValueChange = { newValue ->
+                                if (newValue.length <= 4 && newValue.all { it.isDigit() }) {
+                                    parentalPinInput = newValue
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .clip(AppCorners.md)
+                                .background(TvCardBackground)
+                                .border(1.dp, TvSurfaceVariant, AppCorners.md)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            textStyle = androidx.compose.ui.text.TextStyle(
+                                color = Color.White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
                         )
                     }
                 },
                 confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val isValid = viewModel.verifyParentalPin(parentalPinInput)
+                            if (isValid) {
+                                showParentalPinAuthModal = false
+                                showParentalManagementModal = true
+                            } else {
+                                viewModel.showToastFeedback("PIN incorreto")
+                            }
+                        }
+                    ) {
+                        Text(text = "Acessar", color = TvSecondaryBlue, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showParentalPinAuthModal = false }) {
+                        Text(text = stringResource(R.string.btn_back), color = TvTextMuted, fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
+        }
+
+        // Modal para Gerenciar Categorias Protegidas
+        if (showParentalManagementModal) {
+            val categoriesState = uiState.contentCategoriesState
+
+            LaunchedEffect(showParentalManagementModal) {
+                val activeList = uiState.lists.firstOrNull { it.id == uiState.selectedListId } ?: uiState.lists.firstOrNull()
+                if (activeList != null && categoriesState != null) {
+                    if (!categoriesState.isLiveLoaded) viewModel.ensureCategoriesLoaded(CategoryType.LIVE)
+                    if (!categoriesState.isVodLoaded) viewModel.ensureCategoriesLoaded(CategoryType.VOD)
+                    if (!categoriesState.isSeriesLoaded) viewModel.ensureCategoriesLoaded(CategoryType.SERIES)
+                }
+            }
+
+            var selectedCategoryTab by remember { mutableStateOf(CategoryType.LIVE) }
+
+            val manualProtections by produceState<List<ParentalProtectionEntity>>(
+                initialValue = emptyList(),
+                uiState.lastCheckedTimestamp,
+                showParentalManagementModal
+            ) {
+                value = viewModel.getManualProtectionsForActiveList()
+            }
+
+            AlertDialog(
+                onDismissRequest = { showParentalManagementModal = false },
+                containerColor = TvSurface,
+                modifier = Modifier
+                    .widthIn(max = 620.dp)
+                    .fillMaxHeight(0.85f),
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = TvSecondaryBlue
+                        )
+                        Text(
+                            text = "Gerenciar Categorias Protegidas",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp
+                        )
+                    }
+                },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Selecione as categorias de cada seção para bloquear ou liberar o acesso:",
+                            color = TvTextSecondary,
+                            fontSize = 13.sp
+                        )
+
+                        // SELETOR DE ABAS (TV Online, Filmes, Séries)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(TvCardBackground)
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val tabs = listOf(
+                                Triple(CategoryType.LIVE, "TV Online", Icons.Default.LiveTv),
+                                Triple(CategoryType.VOD, "Filmes", Icons.Default.Movie),
+                                Triple(CategoryType.SERIES, "Séries", Icons.Default.VideoLibrary)
+                            )
+
+                            tabs.forEach { (type, label, icon) ->
+                                val isSelected = selectedCategoryTab == type
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isSelected) TvPrimaryBlue else Color.Transparent)
+                                        .tvFocusable(
+                                            shape = RoundedCornerShape(6.dp),
+                                            focusBorderColor = Color.White,
+                                            onClick = { selectedCategoryTab = type }
+                                        )
+                                        .clickable { selectedCategoryTab = type },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = if (isSelected) Color.White else TvTextSecondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = label,
+                                            color = if (isSelected) Color.White else TvTextSecondary,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        val currentCategories = when (selectedCategoryTab) {
+                            CategoryType.LIVE -> categoriesState?.liveCategories?.filter { it.categoryId != VIRTUAL_FAVORITES_CATEGORY_ID } ?: emptyList()
+                            CategoryType.VOD -> categoriesState?.vodCategories?.filter { it.categoryId != VIRTUAL_FAVORITES_CATEGORY_ID } ?: emptyList()
+                            CategoryType.SERIES -> categoriesState?.seriesCategories?.filter { it.categoryId != VIRTUAL_FAVORITES_CATEGORY_ID } ?: emptyList()
+                        }
+
+                        val contentTypeStr = when (selectedCategoryTab) {
+                            CategoryType.LIVE -> "LIVE"
+                            CategoryType.VOD -> "VOD"
+                            CategoryType.SERIES -> "SERIES"
+                        }
+
+                        if (currentCategories.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Nenhuma categoria disponível nesta seção",
+                                    color = TvTextMuted,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(vertical = 4.dp)
+                            ) {
+                                items(currentCategories, key = { it.categoryId }) { category ->
+                                    val isAutoAdult = ParentalControlManager.isAdultContentName(category.categoryName)
+                                    val isManuallyProtected = manualProtections.any {
+                                        it.protectionType == "CATEGORY" &&
+                                        it.contentType == contentTypeStr &&
+                                        it.targetId == category.categoryId
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(44.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(
+                                                when {
+                                                    isAutoAdult || isManuallyProtected -> Color(0x331C3F6E)
+                                                    else -> TvCardBackground
+                                                }
+                                            )
+                                            .border(
+                                                width = 1.dp,
+                                                color = when {
+                                                    isAutoAdult || isManuallyProtected -> TvSecondaryBlue.copy(alpha = 0.5f)
+                                                    else -> TvSurfaceVariant
+                                                },
+                                                shape = RoundedCornerShape(8.dp)
+                                            )
+                                            .tvFocusable(
+                                                shape = RoundedCornerShape(8.dp),
+                                                focusBorderColor = Color.White,
+                                                onClick = {
+                                                    if (!isAutoAdult) {
+                                                        viewModel.toggleCategoryProtection(
+                                                            contentType = contentTypeStr,
+                                                            categoryId = category.categoryId,
+                                                            enableProtection = !isManuallyProtected
+                                                        )
+                                                    }
+                                                }
+                                            )
+                                            .padding(horizontal = 12.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = category.categoryName,
+                                                color = Color.White,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+
+                                            if (isAutoAdult) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(4.dp))
+                                                        .background(Color(0x330084FF))
+                                                        .border(1.dp, TvSecondaryBlue, RoundedCornerShape(4.dp))
+                                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Bloqueado (Auto)",
+                                                        color = TvSecondaryBlue,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(4.dp))
+                                                        .background(if (isManuallyProtected) Color(0x33FF3D71) else Color(0x22FFFFFF))
+                                                        .border(
+                                                            width = 1.dp,
+                                                            color = if (isManuallyProtected) Color(0xFFFF3D71) else TvSurfaceVariant,
+                                                            shape = RoundedCornerShape(4.dp)
+                                                        )
+                                                        .clickable {
+                                                            viewModel.toggleCategoryProtection(
+                                                                contentType = contentTypeStr,
+                                                                categoryId = category.categoryId,
+                                                                enableProtection = !isManuallyProtected
+                                                            )
+                                                        }
+                                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (isManuallyProtected) "Bloqueado (Manual)" else "Liberado",
+                                                        color = if (isManuallyProtected) Color(0xFFFF3D71) else TvTextMuted,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
                     TextButton(onClick = { showParentalManagementModal = false }) {
-                        Text(text = stringResource(R.string.btn_close), color = TvSecondaryBlue, fontWeight = FontWeight.Bold)
+                        Text(text = "Concluir", color = TvSecondaryBlue, fontWeight = FontWeight.Bold)
                     }
                 }
             )
