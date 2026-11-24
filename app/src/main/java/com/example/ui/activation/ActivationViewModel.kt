@@ -90,6 +90,57 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
     private var liveSearchCatalogJob: Job? = null
     private var liveSearchCatalogListId: String? = null
 
+    // Controlador independente do pareamento QR Code.
+    private val pairingController = PairingController(viewModelScope)
+    val pairingState: StateFlow<PairingUiState> = pairingController.state
+    fun startPairingMonitoring() {
+        val current = _uiState.value
+
+        if (current.currentSection != AppScreenSection.ACTIVATION) return
+        if (current.status == ActivationStatus.ACTIVE) return
+        if (current.deviceId.isBlank() || current.key.isBlank()) return
+
+        pairingController.startPolling(
+            deviceId = current.deviceId,
+            key = current.key
+        )
+    }
+
+    fun stopPairingMonitoring() {
+        pairingController.stopPolling()
+    }
+
+    fun stopPairingSession() {
+        pairingController.stop()
+    }
+    fun requestPairingQrCode() {
+        val current = _uiState.value
+
+        if (current.currentSection != AppScreenSection.ACTIVATION) return
+        if (current.status == ActivationStatus.ACTIVE) return
+        if (current.isChecking || current.isResolvingStartupRoute) return
+        if (current.deviceId.isBlank() || current.key.isBlank()) return
+
+        val installId = try {
+            com.example.data.local.InstallIdStorage(
+                getApplication<Application>()
+            ).getOrCreateInstallId()
+        } catch (error: Exception) {
+            _uiState.update {
+                it.copy(
+                    toastFeedback = "Não foi possível preparar o pareamento."
+                )
+            }
+            return
+        }
+
+        pairingController.requestToken(
+            deviceId = current.deviceId,
+            key = current.key,
+            platform = "android",
+            installId = installId
+        )
+    }
 
     companion object {
         private const val TAG = "LCPlayer_Admin"

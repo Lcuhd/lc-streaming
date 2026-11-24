@@ -43,6 +43,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -121,10 +122,52 @@ fun ActivationScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val pairingState by viewModel.pairingState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val isTv = remember(context) { isTvDevice(context) }
     val snackbarHostState = remember { SnackbarHostState() }
     val primaryFocusRequester = remember { FocusRequester() }
+    // Emissão inicial automática do token QR Code ao entrar na tela de ativação
+    LaunchedEffect(uiState.status, uiState.deviceId, uiState.key) {
+        if (
+            uiState.currentSection == AppScreenSection.ACTIVATION &&
+            uiState.status != ActivationStatus.ACTIVE &&
+            !uiState.isChecking &&
+            !uiState.isResolvingStartupRoute &&
+            uiState.deviceId.isNotBlank() &&
+            uiState.key.isNotBlank() &&
+            !pairingState.hasValidToken &&
+            !pairingState.isLoading &&
+            !pairingState.isExpired
+        ) {
+            viewModel.requestPairingQrCode()
+        }
+    }
+
+    // Monitora somente enquanto a tela de ativacao exibe um token valido.
+    LaunchedEffect(pairingState.hasValidToken) {
+        if (pairingState.hasValidToken) {
+            viewModel.startPairingMonitoring()
+        } else {
+            viewModel.stopPairingMonitoring()
+        }
+    }
+
+    // Reutiliza a verificacao existente somente apos o backend indicar ACTIVE.
+    LaunchedEffect(pairingState.deviceStatus) {
+        if (
+            pairingState.deviceStatus ==
+                com.example.data.remote.PairingDeviceStatus.ACTIVE &&
+            uiState.currentSection == com.example.ui.activation.AppScreenSection.ACTIVATION
+        ) {
+            viewModel.onVerifyActivationClicked()
+        }
+    }
+    DisposableEffect(viewModel) {
+        onDispose {
+            viewModel.stopPairingSession()
+        }
+    }
 
     LaunchedEffect(uiState.toastFeedback) {
         uiState.toastFeedback?.let { message ->
@@ -207,7 +250,7 @@ fun ActivationScreen(
                                 modifier = Modifier.weight(0.65f),
                                 verticalArrangement = Arrangement.spacedBy(AppSpacing.lg)
                             ) {
-                                SidebarGuideAndQrCard()
+                                SidebarGuideAndQrCard(pairingState = pairingState, viewModel = viewModel)
                             }
                         }
                     } else {
@@ -227,7 +270,7 @@ fun ActivationScreen(
                                 context = context
                             )
 
-                            SidebarGuideAndQrCard()
+                            SidebarGuideAndQrCard(pairingState = pairingState, viewModel = viewModel)
                         }
                     }
                 }
@@ -781,7 +824,11 @@ private fun ActivationMainCard(
  * Sidebar com tom azul-marinho profundo e organização em passos.
  */
 @Composable
-private fun SidebarGuideAndQrCard(modifier: Modifier = Modifier) {
+private fun SidebarGuideAndQrCard(
+    pairingState: PairingUiState,
+    viewModel: ActivationViewModel,
+    modifier: Modifier = Modifier
+) {
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -842,52 +889,10 @@ private fun SidebarGuideAndQrCard(modifier: Modifier = Modifier) {
                     .padding(AppSpacing.lg),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CropFree,
-                        contentDescription = "Espaço QR Code",
-                        tint = TvSecondaryBlue,
-                        modifier = Modifier.size(44.dp)
-                    )
-
-                    Spacer(modifier = Modifier.height(AppSpacing.sm))
-
-                    Text(
-                        text = "Pareamento por QR Code",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    Spacer(modifier = Modifier.height(2.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .clip(AppCorners.xs)
-                            .background(Color(0x220084FF))
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "Em breve • Token seguro",
-                            color = TvSecondaryBlue,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(AppSpacing.xs))
-
-                    Text(
-                        text = "Escaneie com o celular para cadastrar este dispositivo.",
-                        color = TvTextMuted,
-                        fontSize = 11.sp,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 15.sp
-                    )
-                }
+                PairingQrPanel(
+                    state = pairingState,
+                    onGenerate = viewModel::requestPairingQrCode
+                )
             }
         }
     }
