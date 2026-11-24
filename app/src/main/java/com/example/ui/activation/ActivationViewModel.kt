@@ -2479,29 +2479,44 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
             streamType = "series"
         )
 
-        _uiState.update { state ->
-            state.copy(
-                currentSection = AppScreenSection.LIVE_PLAYER,
-                livePlayerState = LivePlayerState(
-                    channel = channelModel,
-                    listId = currentList.id,
-                    listTitle = currentList.title,
-                    playbackUrl = episodeUrl,
-                    isPlaying = false,
-                    isBuffering = true,
-                    errorMessage = null,
-                    showControls = true,
-                    epgState = null,
-                    startPositionMs = startPositionMs,
-                    seriesId = sId,
-                    seasonNum = episode.seasonNum,
-                    episodeNum = episode.episodeNum,
-                    episodeId = episode.id,
-                    contentTitle = seriesTitle,
-                    contentImage = details?.cover ?: seriesItem?.cover,
-                    returnToHomeOnClose = returnToHomeOnClose
+        val effectiveSeriesItem = seriesItem ?: SeriesItem(
+            seriesId = sId,
+            name = seriesTitle,
+            cover = details?.cover ?: episode.image,
+            categoryId = catState?.selectedCategoryForChannels?.categoryId ?: ""
+        )
+
+        viewModelScope.launch {
+            if (isSeriesProtected(effectiveSeriesItem)) {
+                Log.w(TAG, "Tentativa de reproduzir episódio de série protegida recusada: '${effectiveSeriesItem.name}'")
+                _uiState.update { it.copy(toastFeedback = "Série protegida pelo Controle dos Pais") }
+                return@launch
+            }
+
+            _uiState.update { state ->
+                state.copy(
+                    currentSection = AppScreenSection.LIVE_PLAYER,
+                    livePlayerState = LivePlayerState(
+                        channel = channelModel,
+                        listId = currentList.id,
+                        listTitle = currentList.title,
+                        playbackUrl = episodeUrl,
+                        isPlaying = false,
+                        isBuffering = true,
+                        errorMessage = null,
+                        showControls = true,
+                        epgState = null,
+                        startPositionMs = startPositionMs,
+                        seriesId = sId,
+                        seasonNum = episode.seasonNum,
+                        episodeNum = episode.episodeNum,
+                        episodeId = episode.id,
+                        contentTitle = seriesTitle,
+                        contentImage = details?.cover ?: seriesItem?.cover,
+                        returnToHomeOnClose = returnToHomeOnClose
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -2518,32 +2533,40 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
         val seasonNum = playerState.seasonNum ?: return
         val episodeNum = playerState.episodeNum ?: return
 
-        val details = _uiState.value
-            .contentCategoriesState
-            ?.seriesDetailsState
-            ?.details
-            ?: return
+        val catState = _uiState.value.contentCategoriesState
+        val details = catState?.seriesDetailsState?.details ?: return
 
         if (details.seriesId != seriesId) {
             Log.w(TAG, "Não foi possível avançar: detalhes da série ativa não correspondem ao player")
             return
         }
 
-        val nextEpisode = getNextEpisode(
-            details = details,
-            currentSeasonNum = seasonNum,
-            currentEpisodeNum = episodeNum
-        )
+        val seriesItem = catState.seriesDetailsState?.seriesItem
+        if (seriesItem != null) {
+            viewModelScope.launch {
+                if (isSeriesProtected(seriesItem)) {
+                    Log.w(TAG, "Avanço automático cancelado: série '${seriesItem.name}' é protegida pelo Controle dos Pais")
+                    _uiState.update { it.copy(toastFeedback = "Próximo episódio bloqueado pelo Controle dos Pais") }
+                    return@launch
+                }
 
-        if (nextEpisode != null) {
-            val returnHome = playerState.returnToHomeOnClose
-            Log.i(
-                TAG,
-                "Avançando automaticamente: S${nextEpisode.seasonNum}E${nextEpisode.episodeNum} (returnToHome=$returnHome)"
-            )
-            playSeriesEpisode(nextEpisode, startPositionMs = 0L, returnToHomeOnClose = returnHome)
-        } else {
-            Log.i(TAG, "Não há próximo episódio disponível")
+                val nextEpisode = getNextEpisode(
+                    details = details,
+                    currentSeasonNum = seasonNum,
+                    currentEpisodeNum = episodeNum
+                )
+
+                if (nextEpisode != null) {
+                    val returnHome = playerState.returnToHomeOnClose
+                    Log.i(
+                        TAG,
+                        "Avançando automaticamente: S${nextEpisode.seasonNum}E${nextEpisode.episodeNum} (returnToHome=$returnHome)"
+                    )
+                    playSeriesEpisode(nextEpisode, startPositionMs = 0L, returnToHomeOnClose = returnHome)
+                } else {
+                    Log.i(TAG, "Não há próximo episódio disponível")
+                }
+            }
         }
     }
 
@@ -3341,6 +3364,7 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
         if (protectionType == "CHANNEL") {
             val parentCategoryId = when (contentType) {
                 "VOD" -> catState?.vodStreamsState?.movies?.firstOrNull { it.streamId == targetId }?.categoryId
+                "SERIES" -> catState?.seriesCategories?.firstOrNull { cat -> catState.seriesState?.seriesList?.any { it.seriesId == targetId && it.categoryId == cat.categoryId } == true }?.categoryId
                 else -> null
             }
 
@@ -3349,10 +3373,27 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
                 if (!_sessionUnlockedTargets.value.contains(catKey)) {
                     val parentCatName = when (contentType) {
                         "VOD" -> catState?.vodCategories?.firstOrNull { it.categoryId == parentCategoryId }?.categoryName
+                        "SERIES" -> catState?.seriesCategories?.firstOrNull { it.categoryId == parentCategoryId }?.categoryName
                         else -> null
                     }
                     if (com.example.util.ParentalControlManager.isAdultContentName(parentCatName)) return true
                     if (repository.isContentProtected(listId, "CATEGORY", contentType, parentCategoryId)) return true
+                }
+            }
+        }
+
+        if (protectionType == "CATEGORY" && contentType == "SERIES") {
+            val isTargetCategory = catState?.seriesCategories?.any { it.categoryId == targetId } == true
+            if (!isTargetCategory) {
+                val seriesObj = catState?.seriesState?.seriesList?.firstOrNull { it.seriesId == targetId }
+                val parentCategoryId = seriesObj?.categoryId
+                if (!parentCategoryId.isNullOrBlank()) {
+                    val catKey = "${listId}_CATEGORY_SERIES_${parentCategoryId}"
+                    if (!_sessionUnlockedTargets.value.contains(catKey)) {
+                        val parentCatName = catState?.seriesCategories?.firstOrNull { it.categoryId == parentCategoryId }?.categoryName
+                        if (com.example.util.ParentalControlManager.isAdultContentName(parentCatName)) return true
+                        if (repository.isContentProtected(listId, "CATEGORY", "SERIES", parentCategoryId)) return true
+                    }
                 }
             }
         }
@@ -3362,6 +3403,34 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
 
     suspend fun isMovieProtected(movie: VodMovie): Boolean {
         return isContentProtected("CHANNEL", "VOD", movie.streamId, movie.name)
+    }
+
+    suspend fun isSeriesProtected(series: SeriesItem): Boolean {
+        val app = getApplication<Application>()
+        if (!AppSettingsManager.isParentalControlEnabled(app)) return false
+
+        val catState = _uiState.value.contentCategoriesState
+        val listId = catState?.listId ?: _uiState.value.selectedListId ?: return false
+
+        val seriesKey = "${listId}_CHANNEL_SERIES_${series.seriesId}"
+        val altSeriesKey = "${listId}_CATEGORY_SERIES_${series.seriesId}"
+        if (_sessionUnlockedTargets.value.contains(seriesKey) || _sessionUnlockedTargets.value.contains(altSeriesKey)) return false
+
+        if (com.example.util.ParentalControlManager.isAdultContentName(series.name)) return true
+        if (repository.isContentProtected(listId, "CHANNEL", "SERIES", series.seriesId)) return true
+        if (repository.isContentProtected(listId, "CATEGORY", "SERIES", series.seriesId)) return true
+
+        if (series.categoryId.isNotBlank()) {
+            val catKey = "${listId}_CATEGORY_SERIES_${series.categoryId}"
+            if (!_sessionUnlockedTargets.value.contains(catKey)) {
+                val parentCat = catState?.seriesCategories?.firstOrNull { it.categoryId == series.categoryId }
+                val catName = parentCat?.categoryName
+                if (com.example.util.ParentalControlManager.isAdultContentName(catName)) return true
+                if (repository.isContentProtected(listId, "CATEGORY", "SERIES", series.categoryId)) return true
+            }
+        }
+
+        return false
     }
 
     /**
