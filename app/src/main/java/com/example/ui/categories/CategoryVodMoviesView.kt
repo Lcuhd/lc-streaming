@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Lock
+import com.example.domain.model.VIRTUAL_FAVORITES_CATEGORY_ID
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -113,9 +115,13 @@ fun CategoryVodMoviesView(
     onIsFavorite: (suspend (String) -> Boolean)? = null,
     onToggleFavorite: (suspend (String) -> Boolean)? = null,
     completedMovieIds: Set<String> = emptySet(),
+    isCategoryProtected: ((XtreamCategory) -> Boolean)? = null,
+    isMovieProtectedInSearch: ((VodMovie) -> Boolean)? = null,
+    searchCatalogMovies: List<VodMovie>? = null,
+    isLoadingSearchCatalog: Boolean = false,
+    onSearchCatalogNeeded: (String) -> Unit = {},
     modifier: Modifier = Modifier
-) {
-    val backButtonFocusRequester = remember { FocusRequester() }
+) {    val backButtonFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
         try {
@@ -186,6 +192,11 @@ fun CategoryVodMoviesView(
                             onMovieClick(movie)
                         }
                     },
+                    isCategoryProtected = isCategoryProtected,
+                    isMovieProtectedInSearch = isMovieProtectedInSearch,
+                    searchCatalogMovies = searchCatalogMovies,
+                    isLoadingSearchCatalog = isLoadingSearchCatalog,
+                    onSearchCatalogNeeded = onSearchCatalogNeeded,
                     backFocusRequester = backButtonFocusRequester
                 )
             } else {
@@ -207,6 +218,11 @@ fun CategoryVodMoviesView(
                             onMovieClick(movie)
                         }
                     },
+                    isCategoryProtected = isCategoryProtected,
+                    isMovieProtectedInSearch = isMovieProtectedInSearch,
+                    searchCatalogMovies = searchCatalogMovies,
+                    isLoadingSearchCatalog = isLoadingSearchCatalog,
+                    onSearchCatalogNeeded = onSearchCatalogNeeded,
                     backFocusRequester = backButtonFocusRequester
                 )
             }
@@ -989,20 +1005,82 @@ private fun WideIntegratedVodMoviesView(
     onBackClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onMovieClick: (VodMovie) -> Unit,
+    isCategoryProtected: ((XtreamCategory) -> Boolean)? = null,
+    isMovieProtectedInSearch: ((VodMovie) -> Boolean)? = null,
+    searchCatalogMovies: List<VodMovie>? = null,
+    isLoadingSearchCatalog: Boolean = false,
+    onSearchCatalogNeeded: (String) -> Unit = {},
     backFocusRequester: FocusRequester
 ) {
     var categorySearchQuery by remember { mutableStateOf("") }
     var movieSearchQuery by remember(category.categoryId) { mutableStateOf("") }
+    val isCatProtected = isCategoryProtected?.invoke(category) == true
 
     val filteredCategories = remember(allCategories, categorySearchQuery) {
         if (categorySearchQuery.isBlank()) allCategories
         else allCategories.filter { SearchUtils.matchesSearchQuery(it.categoryName, categorySearchQuery) }
     }
 
-    val filteredMovies = remember(movies, movieSearchQuery) {
-        if (movieSearchQuery.isBlank()) movies
-        else movies.filter { SearchUtils.matchesSearchQuery(it.name, movieSearchQuery) }
+    LaunchedEffect(movieSearchQuery, searchCatalogMovies == null) {
+        if (movieSearchQuery.trim().length >= 2) {
+            onSearchCatalogNeeded(movieSearchQuery)
+        }
     }
+
+    val filteredMovies = remember(
+        movies,
+        movieSearchQuery,
+        searchCatalogMovies,
+        category.categoryId,
+        isCatProtected,
+        isMovieProtectedInSearch
+    ) {
+        when {
+            isCatProtected -> emptyList()
+
+            movieSearchQuery.isNotBlank() -> {
+                val baseMovies = searchCatalogMovies ?: movies
+
+                baseMovies.filter { movie ->
+                    isMovieProtectedInSearch?.invoke(movie) != true &&
+                            SearchUtils.matchesSearchQuery(movie.name, movieSearchQuery)
+                }
+            }
+
+            category.categoryId == VIRTUAL_FAVORITES_CATEGORY_ID -> {
+                movies.filter { movie ->
+                    isMovieProtectedInSearch?.invoke(movie) != true
+                }
+            }
+
+            else -> movies
+        }
+    }
+        if (isCatProtected) {
+            emptyList()
+        } else if (category.categoryId == VIRTUAL_FAVORITES_CATEGORY_ID) {
+            movies.filter { movie ->
+                val isProtected = isMovieProtectedInSearch?.invoke(movie) == true
+                if (isProtected) {
+                    false
+                } else {
+                    if (movieSearchQuery.isBlank()) true
+                    else SearchUtils.matchesSearchQuery(movie.name, movieSearchQuery)
+                }
+            }
+        } else if (movieSearchQuery.isNotBlank()) {
+            movies.filter { movie ->
+                val isProtected = isMovieProtectedInSearch?.invoke(movie) == true
+                if (isProtected) {
+                    false
+                } else {
+                    SearchUtils.matchesSearchQuery(movie.name, movieSearchQuery)
+                }
+            }
+        } else {
+            movies
+        }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1105,8 +1183,52 @@ private fun WideIntegratedVodMoviesView(
                     )
 
                     when {
+                        !isCatProtected && movieSearchQuery.trim().length >= 2 && isLoadingSearchCatalog -> {
+                            VodLoadingView(categoryName = "Pesquisa geral de Filmes")
+                        }
+
                         isLoading && movies.isEmpty() -> {
                             VodLoadingView(categoryName = category.categoryName)
+                        }
+                        isCatProtected -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(AppCorners.md)
+                                    .tvFocusable(
+                                        shape = AppCorners.md,
+                                        focusBorderColor = TvFocusBorder,
+                                        focusedScale = 1.02f,
+                                        onClick = { onSelectCategory?.invoke(category) }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(16.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = null,
+                                        tint = TvSecondaryBlue,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Text(
+                                        text = "🔒 Conteúdo protegido!",
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Pressione OK para liberar com PIN",
+                                        color = TvTextMuted,
+                                        fontSize = 12.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
                         }
                         errorMessage != null && movies.isEmpty() -> {
                             VodErrorView(
@@ -1299,15 +1421,77 @@ private fun MobileVodMoviesView(
     onBackClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onMovieClick: (VodMovie) -> Unit,
+    isCategoryProtected: ((XtreamCategory) -> Boolean)? = null,
+    isMovieProtectedInSearch: ((VodMovie) -> Boolean)? = null,
+    searchCatalogMovies: List<VodMovie>? = null,
+    isLoadingSearchCatalog: Boolean = false,
+    onSearchCatalogNeeded: (String) -> Unit = {},
     backFocusRequester: FocusRequester
 ) {
     var isSearchActive by remember { mutableStateOf(false) }
     var searchQuery by remember(category.categoryId) { mutableStateOf("") }
+    val isCatProtected = isCategoryProtected?.invoke(category) == true
 
-    val filteredMovies = remember(movies, searchQuery) {
-        if (searchQuery.isBlank()) movies
-        else movies.filter { SearchUtils.matchesSearchQuery(it.name, searchQuery) }
+    LaunchedEffect(searchQuery, searchCatalogMovies == null) {
+        if (searchQuery.trim().length >= 2) {
+            onSearchCatalogNeeded(searchQuery)
+        }
     }
+
+    val filteredMovies = remember(
+        movies,
+        searchQuery,
+        searchCatalogMovies,
+        category.categoryId,
+        isCatProtected,
+        isMovieProtectedInSearch
+    ) {
+        when {
+            isCatProtected -> emptyList()
+
+            searchQuery.isNotBlank() -> {
+                val baseMovies = searchCatalogMovies ?: movies
+
+                baseMovies.filter { movie ->
+                    isMovieProtectedInSearch?.invoke(movie) != true &&
+                            SearchUtils.matchesSearchQuery(movie.name, searchQuery)
+                }
+            }
+
+            category.categoryId == VIRTUAL_FAVORITES_CATEGORY_ID -> {
+                movies.filter { movie ->
+                    isMovieProtectedInSearch?.invoke(movie) != true
+                }
+            }
+
+            else -> movies
+        }
+    }
+        if (isCatProtected) {
+            emptyList()
+        } else if (category.categoryId == VIRTUAL_FAVORITES_CATEGORY_ID) {
+            movies.filter { movie ->
+                val isProtected = isMovieProtectedInSearch?.invoke(movie) == true
+                if (isProtected) {
+                    false
+                } else {
+                    if (searchQuery.isBlank()) true
+                    else SearchUtils.matchesSearchQuery(movie.name, searchQuery)
+                }
+            }
+        } else if (searchQuery.isNotBlank()) {
+            movies.filter { movie ->
+                val isProtected = isMovieProtectedInSearch?.invoke(movie) == true
+                if (isProtected) {
+                    false
+                } else {
+                    SearchUtils.matchesSearchQuery(movie.name, searchQuery)
+                }
+            }
+        } else {
+            movies
+        }
+
 
     Column(
         modifier = Modifier
@@ -1451,8 +1635,47 @@ private fun MobileVodMoviesView(
             contentAlignment = Alignment.TopCenter
         ) {
             when {
+                !isCatProtected && searchQuery.trim().length >= 2 && isLoadingSearchCatalog -> {
+                    VodLoadingView(categoryName = "Pesquisa geral de Filmes")
+                }
+
                 isLoading && movies.isEmpty() -> {
                     VodLoadingView(categoryName = category.categoryName)
+                }
+                isCatProtected -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectCategory?.invoke(category) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(16.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = TvSecondaryBlue,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Text(
+                                text = "🔒 Conteúdo protegido!",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "Toque para liberar com PIN",
+                                color = TvTextMuted,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
                 }
                 errorMessage != null && movies.isEmpty() -> {
                     VodErrorView(

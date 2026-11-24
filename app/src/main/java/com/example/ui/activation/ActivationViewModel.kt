@@ -544,6 +544,7 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
 
             when (response) {
                 is LcAdminListsResponse.Success -> {
+                    resetVodSearchCatalog()
                     Log.i(
                         TAG,
                         "[REFRESH_LISTS_RESPONSE] HTTP 200 - ${response.lists.size} listas recebidas em ${durationMs}ms"
@@ -831,6 +832,8 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
      * Bloqueia o auto-open automático até que o usuário selecione uma lista explicitamente.
      */
     fun logoutCurrentList() {
+        resetVodSearchCatalog()
+
         restoreReviewSession?.let { restore ->
             restoreReviewSession = null
             resetLiveSearchCatalog()
@@ -840,6 +843,7 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
             }
             return
         }
+
         Log.i(TAG, "Sair da lista atual acionado pelo usuário (Logout da sessão local).")
         userManualLoggedOut = true
         _uiState.update { state ->
@@ -866,6 +870,88 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
      * Consulta todos os canais somente quando a busca realmente precisa.
      * Uma unica consulta por lista permanece em memoria durante a sessao.
      */
+
+    private val _vodSearchCatalog =
+        MutableStateFlow<Pair<String, List<VodMovie>>?>(null)
+
+    val vodSearchCatalog = _vodSearchCatalog.asStateFlow()
+
+    private val _isLoadingVodSearchCatalog = MutableStateFlow(false)
+
+    val isLoadingVodSearchCatalog = _isLoadingVodSearchCatalog.asStateFlow()
+
+    private var vodSearchCatalogJob: Job? = null
+    private var vodSearchCatalogListId: String? = null
+    private var vodSearchCatalogGeneration = 0L
+
+    fun ensureVodSearchCatalog(query: String) {
+        if (query.trim().length < 2) return
+
+        val state = _uiState.value
+        if (state.status != ActivationStatus.ACTIVE) return
+
+        val listId = state.contentCategoriesState?.listId ?: return
+
+        val list = state.lists.firstOrNull {
+            it.id == listId && it.status == ListStatus.ACTIVE
+        } ?: return
+
+        if (_vodSearchCatalog.value?.first == listId) return
+
+        if (vodSearchCatalogListId == listId &&
+            vodSearchCatalogJob?.isActive == true
+        ) return
+
+        resetVodSearchCatalog()
+
+        val generation = vodSearchCatalogGeneration
+
+        vodSearchCatalogListId = listId
+        _isLoadingVodSearchCatalog.value = true
+
+        vodSearchCatalogJob = viewModelScope.launch {
+            try {
+                val result = repository.fetchAllVodStreamsForSearchOnline(list)
+
+                if (_uiState.value.contentCategoriesState?.listId != listId ||
+                    vodSearchCatalogGeneration != generation
+                ) return@launch
+
+                when (result) {
+                    is VodStreamsLoadResult.Success -> {
+                        _vodSearchCatalog.value = listId to result.movies
+                    }
+
+                    is VodStreamsLoadResult.Empty -> {
+                        _vodSearchCatalog.value = listId to emptyList()
+                    }
+
+                    else -> {
+                        Log.w(TAG, "Falha ao carregar catalogo geral de Filmes")
+                    }
+                }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                Log.e(TAG, "Erro ao consultar catalogo geral de Filmes")
+            } finally {
+                if (vodSearchCatalogGeneration == generation) {
+                    _isLoadingVodSearchCatalog.value = false
+                }
+            }
+        }
+    }
+
+    private fun resetVodSearchCatalog() {
+        vodSearchCatalogGeneration++
+        vodSearchCatalogJob?.cancel()
+        vodSearchCatalogJob = null
+        vodSearchCatalogListId = null
+        _vodSearchCatalog.value = null
+        _isLoadingVodSearchCatalog.value = false
+    }
+
+
     fun ensureLiveSearchCatalog(query: String) {
         if (query.trim().length < 2) return
 
@@ -941,6 +1027,7 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         resetLiveSearchCatalog()
+        resetVodSearchCatalog()
         Log.d(TAG, "Abrindo catálogo de categorias para a lista '${list.title}' (ID: ${list.id})")
 
         val wasOnMyLists = _uiState.value.currentSection == AppScreenSection.MY_LISTS
@@ -1875,6 +1962,12 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         viewModelScope.launch {
+            if (isMovieProtected(movie)) {
+                Log.w(TAG, "Tentativa de reproduzir filme protegido recusada: '${movie.name}'")
+                _uiState.update { it.copy(toastFeedback = "Filme protegido pelo Controle dos Pais") }
+                return@launch
+            }
+
             val movieKey = "${listId}_VOD_${movie.streamId}"
             val progress = repository.getEpisodeProgress(movieKey)
 
@@ -2467,6 +2560,7 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
                     completed = completed
                 )
                 refreshHomeContinueWatching()
+        updateManualProtectionsCache()
             }
         }
     }
@@ -3157,7 +3251,33 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
         if (com.example.util.ParentalControlManager.isAdultContentName(name)) return true
 
         // 2. Checa se o item possui proteção manual salva no Room DB
-        return repository.isContentProtected(listId, protectionType, contentType, targetId)
+        if (repository.isContentProtected(listId, protectionType, contentType, targetId)) return true
+
+        // 3. Se for um canal/mídia individual, checa se a categoria pai é protegida
+        if (protectionType == "CHANNEL") {
+            val parentCategoryId = when (contentType) {
+                "VOD" -> catState?.vodStreamsState?.movies?.firstOrNull { it.streamId == targetId }?.categoryId
+                else -> null
+            }
+
+            if (!parentCategoryId.isNullOrBlank()) {
+                val catKey = "${listId}_CATEGORY_${contentType}_${parentCategoryId}"
+                if (!_sessionUnlockedTargets.value.contains(catKey)) {
+                    val parentCatName = when (contentType) {
+                        "VOD" -> catState?.vodCategories?.firstOrNull { it.categoryId == parentCategoryId }?.categoryName
+                        else -> null
+                    }
+                    if (com.example.util.ParentalControlManager.isAdultContentName(parentCatName)) return true
+                    if (repository.isContentProtected(listId, "CATEGORY", contentType, parentCategoryId)) return true
+                }
+            }
+        }
+
+        return false
+    }
+
+    suspend fun isMovieProtected(movie: VodMovie): Boolean {
+        return isContentProtected("CHANNEL", "VOD", movie.streamId, movie.name)
     }
 
     /**
@@ -3354,6 +3474,38 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         return false
+    }
+
+    fun isMovieProtectedInSearch(movie: VodMovie): Boolean {
+        val app = getApplication<Application>()
+        if (!AppSettingsManager.isParentalControlEnabled(app)) return false
+
+        val state = _uiState.value
+        val catState = state.contentCategoriesState
+        val listId = catState?.listId
+            ?: state.selectedListId
+            ?: return true
+
+        if (!areManualProtectionsReady(listId)) return true
+
+        if (com.example.util.ParentalControlManager
+                .isAdultContentName(movie.name)) return true
+
+        val movieKey = "${listId}_CHANNEL_VOD_${movie.streamId}"
+        if (_manualProtectionsCache.value.contains(movieKey)) return true
+
+        val categoryId = movie.categoryId
+        if (categoryId.isNullOrBlank()) return true
+
+        val catKey = "${listId}_CATEGORY_VOD_${categoryId}"
+        if (_manualProtectionsCache.value.contains(catKey)) return true
+
+        val parentCat = catState?.vodCategories?.firstOrNull {
+            it.categoryId == categoryId
+        } ?: return true
+
+        return com.example.util.ParentalControlManager
+            .isAdultContentName(parentCat.categoryName)
     }
 
     /**

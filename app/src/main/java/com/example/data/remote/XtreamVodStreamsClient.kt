@@ -191,6 +191,63 @@ class XtreamVodStreamsClient(
         }
     }
 
+    fun fetchAllVodStreams(
+        dns: String,
+        username: String,
+        password: String
+    ): VodStreamsLoadResult {
+        if (dns.isBlank() || username.isBlank() || password.isBlank()) {
+            return VodStreamsLoadResult.AuthError(
+                displayMessage = "Credenciais não configuradas para esta lista",
+                categoryId = ""
+            )
+        }
+
+        val safeHost = extractSafeHost(dns)
+
+        val url = try {
+            buildVodStreamsUrl(dns, username, password)
+        } catch (_: Exception) {
+            return VodStreamsLoadResult.NetworkError(
+                displayMessage = "Não foi possível construir a pesquisa de filmes",
+                categoryId = ""
+            )
+        }
+
+        return when (val result = executeVodRequest(url, safeHost, isDirect = false)) {
+            is VodFetchResponse.Success -> {
+                if (result.movies.isEmpty()) {
+                    VodStreamsLoadResult.Empty(
+                        displayMessage = "Nenhum filme encontrado",
+                        categoryId = "",
+                        filterStrategyUsed = "Pesquisa geral VOD"
+                    )
+                } else {
+                    VodStreamsLoadResult.Success(
+                        movies = result.movies,
+                        categoryId = "",
+                        filterStrategyUsed = "Pesquisa geral VOD"
+                    )
+                }
+            }
+
+            is VodFetchResponse.AuthError -> {
+                VodStreamsLoadResult.AuthError(
+                    displayMessage = result.message,
+                    categoryId = ""
+                )
+            }
+
+            is VodFetchResponse.NetworkError -> {
+                VodStreamsLoadResult.NetworkError(
+                    displayMessage = result.message,
+                    categoryId = ""
+                )
+            }
+        }
+    }
+
+
     private fun executeFallbackVod(
         dns: String,
         username: String,

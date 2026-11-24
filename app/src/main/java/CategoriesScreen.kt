@@ -139,6 +139,8 @@ fun CategoriesScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val liveSearchCatalog by viewModel.liveSearchCatalog.collectAsStateWithLifecycle()
     val isLoadingLiveSearchCatalog by viewModel.isLoadingLiveSearchCatalog.collectAsStateWithLifecycle()
+    val vodSearchCatalog by viewModel.vodSearchCatalog.collectAsStateWithLifecycle()
+    val isLoadingVodSearchCatalog by viewModel.isLoadingVodSearchCatalog.collectAsStateWithLifecycle()
     val unlockedTargets by viewModel.sessionUnlockedTargets.collectAsStateWithLifecycle()
     val manualProtections by viewModel.manualProtectionsCache.collectAsStateWithLifecycle()
     val categoriesState = uiState.contentCategoriesState
@@ -419,6 +421,11 @@ fun CategoriesScreen(
                             }
                         },
                         vodState = categoriesState.vodStreamsState,
+                        searchCatalogMovies = vodSearchCatalog
+                            ?.takeIf { it.first == categoriesState.listId }
+                            ?.second,
+                        isLoadingSearchCatalog = isLoadingVodSearchCatalog,
+                        onSearchCatalogNeeded = viewModel::ensureVodSearchCatalog,
                         vodDetailsState = categoriesState.vodDetailsState,
                         listTitle = categoriesState.listTitle,
                         onBackClick = {
@@ -447,7 +454,17 @@ fun CategoriesScreen(
                         },
                         onIsFavorite = { id -> viewModel.isContentFavorite("VOD", id) },
                         onToggleFavorite = { id -> viewModel.toggleFavorite("VOD", id) },
-                        completedMovieIds = completedMovieIds
+                        completedMovieIds = completedMovieIds,
+                        isCategoryProtected = { cat ->
+                            unlockedTargets
+                            manualProtections
+                            viewModel.isCategoryProtected(cat)
+                        },
+                        isMovieProtectedInSearch = { movie ->
+                            unlockedTargets
+                            manualProtections
+                            viewModel.isMovieProtectedInSearch(movie)
+                        }
                     )
                 }
                 CategoryType.SERIES -> {

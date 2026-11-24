@@ -228,6 +228,25 @@ class DeviceRepository(
      * Consulta os filmes reais (VOD) pertencentes a uma categoria no servidor Xtream.
      * Somente permitido para listas ativas.
      */
+
+    suspend fun fetchAllVodStreamsForSearchOnline(
+        list: DeviceListModel
+    ): VodStreamsLoadResult = withContext(Dispatchers.IO) {
+        if (list.status != ListStatus.ACTIVE) {
+            return@withContext VodStreamsLoadResult.Error(
+                displayMessage = "Lista inativa. Pesquisa não permitida.",
+                categoryId = ""
+            )
+        }
+
+        xtreamVodStreamsClient.fetchAllVodStreams(
+            dns = list.dns,
+            username = list.username,
+            password = list.password
+        )
+    }
+
+
     suspend fun fetchVodStreamsForCategoryOnline(
         list: DeviceListModel,
         category: XtreamCategory
