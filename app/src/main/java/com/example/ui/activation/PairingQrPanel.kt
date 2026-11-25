@@ -33,7 +33,9 @@ internal fun PairingQrPanel(
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(
+            if (isTvDevice(androidx.compose.ui.platform.LocalContext.current)) 4.dp else 10.dp
+        )
     ) {
         val showDeviceStatusView = state.deviceStatus != null &&
             state.deviceStatus != com.example.data.remote.PairingDeviceStatus.NOT_REGISTERED

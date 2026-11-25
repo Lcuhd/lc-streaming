@@ -51,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -188,33 +189,27 @@ fun ActivationScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF040810),
-                        TvBackground,
-                        Color(0xFF03060C)
+                        Color(0xFF04112C),
+                        Color(0xFF02091F),
+                        Color(0xFF030A25)
                     )
                 )
             )
     ) {
-        // Brilho azul decorativo ambiente nos cantos
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .size(420.dp)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color(0x1F0084FF), Color.Transparent)
-                    )
-                )
-        )
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isWideLayout = this.maxWidth >= 680.dp
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = AppSpacing.lg, vertical = AppSpacing.xl),
+                contentPadding = PaddingValues(
+                    horizontal = AppSpacing.lg,
+                    vertical = if (isWideLayout) 8.dp else AppSpacing.xl
+                ),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(AppSpacing.xl)
+                verticalArrangement = Arrangement.spacedBy(
+                    if (isWideLayout) 8.dp else AppSpacing.xl
+                )
             ) {
                 // Cabeçalho com o Logotipo de marca estilizado
                 item {
@@ -231,26 +226,38 @@ fun ActivationScreen(
                             horizontalArrangement = Arrangement.spacedBy(AppSpacing.xl),
                             verticalAlignment = Alignment.Top
                         ) {
-                            // Área Principal (Dominante ~68%)
                             Column(
-                                modifier = Modifier.weight(1.35f),
-                                verticalArrangement = Arrangement.spacedBy(AppSpacing.lg)
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
                             ) {
                                 ActivationMainCard(
                                     uiState = uiState,
                                     isTv = isTv,
                                     primaryFocusRequester = primaryFocusRequester,
                                     viewModel = viewModel,
-                                    context = context
+                                    context = context,
+                                    showCredentials = false
                                 )
                             }
 
-                            // Sidebar Azul Escuro (~32%)
                             Column(
-                                modifier = Modifier.weight(0.65f),
-                                verticalArrangement = Arrangement.spacedBy(AppSpacing.lg)
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
                             ) {
-                                SidebarGuideAndQrCard(pairingState = pairingState, viewModel = viewModel)
+                                SidebarGuideAndQrCard(
+                                    pairingState = pairingState,
+                                    viewModel = viewModel,
+                                    tvCredentials = if (isTv) uiState else null
+                                )
+
+                                if (!isTv) {
+                                    ActivationCredentials(
+                                        uiState = uiState,
+                                        isTv = isTv,
+                                        viewModel = viewModel,
+                                        context = context
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -267,10 +274,14 @@ fun ActivationScreen(
                                 isTv = isTv,
                                 primaryFocusRequester = primaryFocusRequester,
                                 viewModel = viewModel,
-                                context = context
+                                context = context,
+                                pairingContent = {
+                                    SidebarGuideAndQrCard(
+                                        pairingState = pairingState,
+                                        viewModel = viewModel
+                                    )
+                                }
                             )
-
-                            SidebarGuideAndQrCard(pairingState = pairingState, viewModel = viewModel)
                         }
                     }
                 }
@@ -312,25 +323,16 @@ private fun HeaderBrandBar(isWideLayout: Boolean) {
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         // Logotipo LC (Azul Elétrico) + Player (Branco)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = "LC",
-                color = TvPrimaryBlue,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 0.5.sp
-            )
-            Text(
-                text = "Player",
-                color = Color.White,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.5.sp
-            )
-        }
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(
+                id = R.drawable.lc_player_logo
+            ),
+            contentDescription = "LC Player",
+            modifier = Modifier
+                .width(160.dp)
+                .height(64.dp),
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit
+        )
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -365,15 +367,17 @@ private fun ActivationMainCard(
     isTv: Boolean,
     primaryFocusRequester: FocusRequester,
     viewModel: ActivationViewModel,
-    context: Context
+    context: Context,
+    showCredentials: Boolean = true,
+    pairingContent: @Composable () -> Unit = {}
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(AppCorners.xl)
-            .background(TvCardBackground)
-            .border(1.dp, TvSurfaceVariant, AppCorners.xl)
-            .padding(horizontal = AppSpacing.xl, vertical = AppSpacing.xxl)
+            .padding(
+                horizontal = if (isTv) 20.dp else 16.dp,
+                vertical = if (isTv) 12.dp else 16.dp
+            )
     ) {
         Column(
             horizontalAlignment = Alignment.Start,
@@ -383,56 +387,34 @@ private fun ActivationMainCard(
             // Título e Subtítulo
             Column {
                 Text(
-                    text = "Ative seu dispositivo",
+                    text = "Bem-vindo ao LC Player",
                     color = Color.White,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.5.sp
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Bold
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+
+                Spacer(modifier = Modifier.height(12.dp))
+
                 Text(
-                    text = "Digite os dados fornecidos pelo seu provedor para acessar o conteúdo.",
+                    text = "Escaneie o QR Code ou informe o Device ID e a KEY ao seu provedor para configurar o dispositivo.",
                     color = TvTextSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp
+                    fontSize = 14.sp,
+                    lineHeight = 22.sp
                 )
             }
 
+            pairingContent()
             // Cards de Credenciais (Device ID e KEY)
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
-            ) {
-                CredentialBox(
-                    label = "Device ID (MAC)",
-                    value = uiState.deviceId,
-                    description = "Identificador exclusivo deste aparelho",
-                    isKey = false,
-                    showCopyButton = !isTv,
-                    onCopyClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        val clip = ClipData.newPlainText("Device ID", uiState.deviceId)
-                        clipboard.setPrimaryClip(clip)
-                        viewModel.onCopiedToClipboard()
-                    },
-                    modifier = Modifier.testTag("device_id_box")
-                )
-
-                CredentialBox(
-                    label = "KEY (Token)",
-                    value = uiState.key,
-                    description = "Chave de acesso de 6 dígitos",
-                    isKey = true,
-                    showCopyButton = !isTv,
-                    onCopyClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        val clip = ClipData.newPlainText("KEY", uiState.key)
-                        clipboard.setPrimaryClip(clip)
-                        viewModel.onCopiedToClipboard()
-                    },
-                    modifier = Modifier.testTag("device_key_box")
+            if (showCredentials) {
+                ActivationCredentials(
+                    uiState = uiState,
+                    isTv = isTv,
+                    viewModel = viewModel,
+                    context = context
                 )
             }
+
+
 
             // Endereço do Painel Web destacado
             Row(
@@ -607,32 +589,6 @@ private fun ActivationMainCard(
                 }
             }
 
-            // Botão "Acessar Minhas Listas" quando ativo
-            AnimatedVisibility(
-                visible = uiState.status == ActivationStatus.ACTIVE,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .clip(AppCorners.md)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(TvPrimaryBlue, TvSecondaryBlue)
-                            )
-                        )
-                        .tvFocusable(
-                            shape = AppCorners.md,
-                            focusBorderColor = Color.White,
-                            focusedScale = 1.04f,
-                            onClick = { viewModel.navigateToSection(AppScreenSection.MY_LISTS) }
-                        )
-                        .testTag("btn_go_to_my_lists"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
             var showReviewAccessDialog by remember { androidx.compose.runtime.mutableStateOf(false) }
             var reviewDeviceId by remember { androidx.compose.runtime.mutableStateOf("") }
             var reviewKey by remember { androidx.compose.runtime.mutableStateOf("") }
@@ -684,28 +640,34 @@ private fun ActivationMainCard(
                 )
             }
 
-            // Acesso demonstrativo para revisão Google Play
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(42.dp)
-                    .clip(AppCorners.md)
-                    .background(TvSurfaceVariant)
-                    .tvFocusable(
-                        shape = AppCorners.md,
-                        focusBorderColor = TvFocusBorder,
-                        onClick = { showReviewAccessDialog = true }
-                    )
-                    .testTag("btn_google_review_access"),
-                contentAlignment = Alignment.Center
+            // Acesso às listas quando o dispositivo estiver ativo
+            AnimatedVisibility(
+                visible = uiState.status == ActivationStatus.ACTIVE,
+                enter = fadeIn(),
+                exit = fadeOut()
             ) {
-                Text(
-                    text = "ACESSO DE AVALIAÇÃO",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(AppCorners.md)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(TvPrimaryBlue, TvSecondaryBlue)
+                            )
+                        )
+                        .tvFocusable(
+                            shape = AppCorners.md,
+                            focusBorderColor = Color.White,
+                            focusedScale = 1.04f,
+                            onClick = {
+                                viewModel.navigateToSection(AppScreenSection.MY_LISTS)
+                            }
+                        )
+                        .testTag("btn_go_to_my_lists"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                     ) {
@@ -725,64 +687,46 @@ private fun ActivationMainCard(
                 }
             }
 
-            // Ações secundárias
+            // Botões secundários lado a lado
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (!isTv) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .clip(AppCorners.md)
-                            .background(TvSurfaceVariant)
-                            .tvFocusable(
-                                shape = AppCorners.md,
-                                focusBorderColor = TvFocusBorder,
-                                onClick = {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    val clip = ClipData.newPlainText(
-                                        "LC Player Credentials",
-                                        "Device ID: ${uiState.deviceId}\nKEY: ${uiState.key}"
-                                    )
-                                    clipboard.setPrimaryClip(clip)
-                                    viewModel.onCopiedToClipboard()
-                                }
-                            )
-                            .testTag("btn_copy_credentials"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Copiar Código",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(AppCorners.md)
+                        .background(Color(0xFF06152F))
+                        .border(1.dp, Color(0xFF00A8FF), AppCorners.md)
+                        .tvFocusable(
+                            shape = AppCorners.md,
+                            focusBorderColor = Color.White,
+                            onClick = { showReviewAccessDialog = true }
+                        )
+                        .testTag("btn_google_review_access"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "ACESSO DE AVALIAÇÃO",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
                 }
 
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(42.dp)
+                        .height(44.dp)
                         .clip(AppCorners.md)
-                        .background(TvSurfaceVariant)
+                        .background(Color(0xFF06152F))
+                        .border(1.dp, Color(0xFF00A8FF), AppCorners.md)
                         .tvFocusable(
                             shape = AppCorners.md,
-                            focusBorderColor = TvFocusBorder,
+                            focusBorderColor = Color.White,
                             onClick = { viewModel.openSystemInfo() }
                         )
                         .testTag("btn_device_info"),
@@ -824,74 +768,194 @@ private fun ActivationMainCard(
  * Sidebar com tom azul-marinho profundo e organização em passos.
  */
 @Composable
+private fun ActivationCredentials(
+    uiState: ActivationUiState,
+    isTv: Boolean,
+    viewModel: ActivationViewModel,
+    context: Context
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
+    ) {
+        CredentialBox(
+            label = "Device ID (MAC)",
+            value = uiState.deviceId,
+            description = "Identificador exclusivo deste aparelho",
+            isKey = false,
+            showCopyButton = !isTv,
+            onCopyClick = {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(
+                    ClipData.newPlainText("Device ID", uiState.deviceId)
+                )
+                viewModel.onCopiedToClipboard()
+            },
+            modifier = Modifier.testTag("device_id_box")
+        )
+
+        CredentialBox(
+            label = "KEY (Token)",
+            value = uiState.key,
+            description = "Chave de acesso de 6 dígitos",
+            isKey = true,
+            showCopyButton = !isTv,
+            onCopyClick = {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(
+                    ClipData.newPlainText("KEY", uiState.key)
+                )
+                viewModel.onCopiedToClipboard()
+            },
+            modifier = Modifier.testTag("device_key_box")
+        )
+    }
+}
+
+@Composable
 private fun SidebarGuideAndQrCard(
     pairingState: PairingUiState,
     viewModel: ActivationViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tvCredentials: ActivationUiState? = null
 ) {
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(AppCorners.xl)
-            .background(TvSidebarBackground)
-            .border(1.dp, TvSurfaceVariant, AppCorners.xl)
-            .padding(AppSpacing.xl)
-    ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(AppSpacing.lg)
-        ) {
-            // Título
-            Text(
-                text = "COMO ATIVAR",
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
-            )
+            .drawBehind {
+                val inset = 1.dp.toPx()
+                val radius = androidx.compose.ui.geometry.CornerRadius(
+                    24.dp.toPx()
+                )
 
-            // Passos organizados
-            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
-                StepRow(
-                    stepNumber = "1",
-                    title = "Acesse lcstreaming.com.br",
-                    description = "Abra o painel web no celular ou computador."
+                val position = androidx.compose.ui.geometry.Offset(
+                    inset, inset
                 )
-                StepRow(
-                    stepNumber = "2",
-                    title = "Informe o Device ID e a KEY",
-                    description = "Digite as credenciais exibidas ao lado."
+
+                val frameSize = androidx.compose.ui.geometry.Size(
+                    size.width - inset * 2,
+                    size.height - inset * 2
                 )
-                StepRow(
-                    stepNumber = "3",
-                    title = "Aguarde a liberação",
-                    description = "Clique em 'Verificar Ativação' para iniciar."
+
+                val neonBrush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF00E5FF),
+                        Color(0xFF004CFF),
+                        Color(0xFF00D9FF)
+                    )
+                )
+
+                for (width in 24 downTo 3 step 3) {
+                    drawRoundRect(
+                        brush = neonBrush,
+                        topLeft = position,
+                        size = frameSize,
+                        cornerRadius = radius,
+                        alpha = 0.07f,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = width.dp.toPx()
+                        )
+                    )
+                }
+
+                drawRoundRect(
+                    brush = neonBrush,
+                    topLeft = position,
+                    size = frameSize,
+                    cornerRadius = radius,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = 2.dp.toPx()
+                    )
                 )
             }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // Título Pareamento Rápido
+            .padding(12.dp)
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(
+                if (tvCredentials != null) 6.dp else AppSpacing.md
+            ),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text(
                 text = "PAREAMENTO RÁPIDO",
                 color = Color.White,
                 fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
+                fontWeight = FontWeight.Bold
             )
 
-            // Espaço Reservado para o Futuro QR Code
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(AppCorners.lg)
-                    .background(Color(0xFF060B14))
-                    .border(1.dp, Color(0xFF1A2B47), AppCorners.lg)
-                    .padding(AppSpacing.lg),
-                contentAlignment = Alignment.Center
-            ) {
-                PairingQrPanel(
-                    state = pairingState,
-                    onGenerate = viewModel::requestPairingQrCode
+            PairingQrPanel(
+                state = pairingState,
+                onGenerate = viewModel::requestPairingQrCode
+            )
+
+            if (tvCredentials != null) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 320.dp)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("device_id_box")
+                            .clip(AppCorners.md)
+                            .background(Color(0xFF06152F))
+                            .border(1.dp, Color(0xFF17549A), AppCorners.md)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "DEVICE ID (MAC)",
+                            color = Color(0xFF8DC8FF),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Text(
+                            text = tvCredentials.deviceId,
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("device_key_box")
+                            .clip(AppCorners.md)
+                            .background(Color(0xFF06152F))
+                            .border(1.dp, Color(0xFF17549A), AppCorners.md)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "KEY (TOKEN)",
+                            color = Color(0xFF8DC8FF),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Text(
+                            text = tvCredentials.key,
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = "lcstreaming.com.br",
+                    color = TvSecondaryBlue,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
         }
@@ -1007,11 +1071,13 @@ private fun CredentialBox(
                 letterSpacing = 1.5.sp
             )
 
-            Text(
-                text = description,
-                color = TvTextMuted,
-                fontSize = 11.sp
-            )
+            if (showCopyButton) {
+                Text(
+                    text = description,
+                    color = TvTextMuted,
+                    fontSize = 11.sp
+                )
+            }
         }
     }
 }
