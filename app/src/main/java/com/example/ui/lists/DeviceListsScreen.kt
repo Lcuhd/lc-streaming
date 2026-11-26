@@ -179,7 +179,7 @@ fun DeviceListsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = AppSpacing.xl, vertical = AppSpacing.lg),
+                .padding(start = AppSpacing.lg, top = 2.dp, end = AppSpacing.lg, bottom = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // TOPO COMPACTO: LC Player | Hora | Data | Status
@@ -188,7 +188,7 @@ fun DeviceListsScreen(
                 onBackClick = { viewModel.navigateToSection(AppScreenSection.ACTIVATION) }
             )
 
-            Spacer(modifier = Modifier.height(AppSpacing.lg))
+            Spacer(modifier = Modifier.height(4.dp))
 
             Box(
                 modifier = Modifier
@@ -205,7 +205,6 @@ fun DeviceListsScreen(
                             onTestConnection = { viewModel.testListConnection(it) },
                             onDeleteRequest = { viewModel.requestDeleteList(it) },
                             onRefreshClick = { viewModel.fetchDeviceLists(navigateToSectionIfActive = false) },
-                            onGoToSettings = { viewModel.navigateToSection(AppScreenSection.ACTIVATION) },
                             refreshFocusRequester = refreshFocusRequester
                         )
                     }
@@ -276,21 +275,14 @@ private fun CompactHomeHeaderBar(
     val statusText = if (isOnline) "● Online" else "● Indisponível"
     val statusColor = if (isOnline) Color(0xFF00E676) else Color(0xFFFF5252)
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .widthIn(max = 880.dp)
-            .padding(horizontal = AppSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
+    val brandContent: @Composable () -> Unit = {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(28.dp)
                     .clip(AppCorners.md)
                     .background(TvSurfaceVariant)
                     .tvFocusable(
@@ -308,7 +300,6 @@ private fun CompactHomeHeaderBar(
                 )
             }
 
-            // Marca LC Player
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -329,8 +320,9 @@ private fun CompactHomeHeaderBar(
                 )
             }
         }
+    }
 
-        // Hora | Data | Status do Servidor
+    val clockContent: @Composable () -> Unit = {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -354,20 +346,69 @@ private fun CompactHomeHeaderBar(
                     fontFamily = FontFamily.Monospace
                 )
             }
+        }
+    }
 
-            Box(
-                modifier = Modifier
-                    .clip(AppCorners.pill)
-                    .background(statusColor.copy(alpha = 0.15f))
-                    .border(1.dp, statusColor.copy(alpha = 0.4f), AppCorners.pill)
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = statusText,
-                    color = statusColor,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
+    val statusContent: @Composable () -> Unit = {
+        Box(
+            modifier = Modifier
+                .clip(AppCorners.pill)
+                .background(statusColor.copy(alpha = 0.15f))
+                .border(
+                    1.dp,
+                    statusColor.copy(alpha = 0.4f),
+                    AppCorners.pill
                 )
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+        ) {
+            Text(
+                text = statusText,
+                color = statusColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 880.dp)
+            .padding(horizontal = AppSpacing.xs)
+    ) {
+        if (maxWidth < 520.dp) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    brandContent()
+                    statusContent()
+                }
+
+                clockContent()
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                brandContent()
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    clockContent()
+                    statusContent()
+                }
             }
         }
     }
@@ -387,170 +428,25 @@ private fun ActiveHomeDashboardContent(
     onTestConnection: (DeviceListModel) -> Unit,
     onDeleteRequest: (DeviceListModel) -> Unit,
     onRefreshClick: () -> Unit,
-    onGoToSettings: () -> Unit,
     refreshFocusRequester: FocusRequester
 ) {
-    val activeList = uiState.lists.firstOrNull { it.status == ListStatus.ACTIVE } ?: uiState.lists.firstOrNull()
-
     Column(
         modifier = Modifier
             .fillMaxSize()
             .widthIn(max = 880.dp), // Painel Centralizado com largura máxima e margens laterais
-        verticalArrangement = Arrangement.spacedBy(AppSpacing.xl)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val isWideLayout = this.maxWidth >= 600.dp
-
-            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
-                if (isWideLayout) {
-                    // PAINEL ESTRUTURAL HORIZONTAL / TV
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // Linha Superior: TV ONLINE (Esq, Altura Dupla) + [FILMES / SÉRIES] (Dir, Empilhados)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(228.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            // Card TV ONLINE (Coluna Esquerda - Maior Destaque, Altura Dupla)
-                            HomeHubCard(
-                                title = "TV ONLINE",
-                                subtitle = "Canais ao vivo com guia EPG",
-                                icon = Icons.Default.LiveTv,
-                                gradientColors = listOf(Color(0xFF00A0FF), Color(0xFF0056B3)),
-                                isDominant = true,
-                                onClick = { activeList?.let { onOpenContent(it) } },
-                                modifier = Modifier
-                                    .weight(1.1f)
-                                    .fillMaxSize()
-                            )
-
-                            // Coluna Direita: FILMES (Topo) e SÉRIES (Baixo)
-                            Column(
-                                modifier = Modifier
-                                    .weight(0.9f)
-                                    .fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                // Card FILMES
-                                HomeHubCard(
-                                    title = "FILMES",
-                                    subtitle = "Lançamentos VOD",
-                                    icon = Icons.Default.Movie,
-                                    gradientColors = listOf(Color(0xFFFF3D71), Color(0xFFD32F2F)),
-                                    isDominant = false,
-                                    onClick = { activeList?.let { onOpenContent(it) } },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth()
-                                )
-
-                                // Card SÉRIES
-                                HomeHubCard(
-                                    title = "SÉRIES",
-                                    subtitle = "Temporadas & Episódios",
-                                    icon = Icons.Default.Tv,
-                                    gradientColors = listOf(Color(0xFF7C4DFF), Color(0xFF3F51B5)),
-                                    isDominant = false,
-                                    onClick = { activeList?.let { onOpenContent(it) } },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth()
-                                )
-                            }
-                        }
-
-                        // Card CONFIGURAÇÕES (Ocupando toda a largura inferior)
-                        HomeHubCard(
-                            title = "CONFIGURAÇÕES",
-                            subtitle = "Status do aparelho, testes e gerenciamento de listas",
-                            icon = Icons.Default.Settings,
-                            gradientColors = listOf(Color(0xFF1B2A45), Color(0xFF10192A)),
-                            isDominant = false,
-                            isCompactBar = true,
-                            onClick = onGoToSettings,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(58.dp)
-                        )
-                    }
-                } else {
-                    // LAYOUT ADAPTADO MOBILE VERTICAL
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // TV ONLINE (Topo, Largura total)
-                        HomeHubCard(
-                            title = "TV ONLINE",
-                            subtitle = "Canais ao vivo com guia EPG",
-                            icon = Icons.Default.LiveTv,
-                            gradientColors = listOf(Color(0xFF00A0FF), Color(0xFF0056B3)),
-                            isDominant = true,
-                            onClick = { activeList?.let { onOpenContent(it) } },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(115.dp)
-                        )
-
-                        // FILMES & SÉRIES (Lado a lado em telas mobile)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            HomeHubCard(
-                                title = "FILMES",
-                                subtitle = "Lançamentos VOD",
-                                icon = Icons.Default.Movie,
-                                gradientColors = listOf(Color(0xFFFF3D71), Color(0xFFD32F2F)),
-                                isDominant = false,
-                                onClick = { activeList?.let { onOpenContent(it) } },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(100.dp)
-                            )
-
-                            HomeHubCard(
-                                title = "SÉRIES",
-                                subtitle = "Temporadas",
-                                icon = Icons.Default.Tv,
-                                gradientColors = listOf(Color(0xFF7C4DFF), Color(0xFF3F51B5)),
-                                isDominant = false,
-                                onClick = { activeList?.let { onOpenContent(it) } },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(100.dp)
-                            )
-                        }
-
-                        // CONFIGURAÇÕES (Abaixo, Largura total)
-                        HomeHubCard(
-                            title = "CONFIGURAÇÕES",
-                            subtitle = "Aparelho e gerenciamento de listas",
-                            icon = Icons.Default.Settings,
-                            gradientColors = listOf(Color(0xFF1B2A45), Color(0xFF10192A)),
-                            isDominant = false,
-                            isCompactBar = true,
-                            onClick = onGoToSettings,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(58.dp)
-                        )
-                    }
-                }
-            }
-        }
-
         // SEÇÃO DE LISTAS CONECTADAS
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
+            ) {
                 Text(
                     text = "Minhas listas conectadas",
                     color = Color.White,
@@ -637,8 +533,10 @@ private fun ActiveHomeDashboardContent(
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 300.dp),
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = AppSpacing.xxl),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(top = 2.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
                 horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
             ) {
@@ -658,146 +556,6 @@ private fun ActiveHomeDashboardContent(
                         onOpenContent = { onOpenContent(listModel) },
                         onTestConnection = { onTestConnection(listModel) },
                         onDeleteClick = { onDeleteRequest(listModel) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Card Reconstruído para o Painel da Home (TV ONLINE, FILMES, SÉRIES, CONFIGURAÇÕES).
- */
-@Composable
-private fun HomeHubCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    gradientColors: List<Color>,
-    isDominant: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    isCompactBar: Boolean = false
-) {
-    Box(
-        modifier = modifier
-            .clip(AppCorners.lg)
-            .background(Brush.linearGradient(gradientColors))
-            .tvFocusable(
-                shape = AppCorners.lg,
-                focusBorderColor = Color.White,
-                focusedScale = 1.04f,
-                onClick = onClick
-            )
-            .padding(horizontal = AppSpacing.lg, vertical = if (isCompactBar) 8.dp else AppSpacing.lg)
-    ) {
-        if (isCompactBar) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x33FFFFFF)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = title,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    Column {
-                        Text(
-                            text = title,
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = subtitle,
-                            color = Color(0xDDFFFFFF),
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Icon(
-                    imageVector = Icons.Default.ArrowBack, // espelhado para avançar
-                    contentDescription = null,
-                    tint = Color(0xAAFFFFFF),
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        } else {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(if (isDominant) 48.dp else 40.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x33FFFFFF)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = title,
-                            tint = Color.White,
-                            modifier = Modifier.size(if (isDominant) 26.dp else 20.dp)
-                        )
-                    }
-
-                    if (isDominant) {
-                        Box(
-                            modifier = Modifier
-                                .clip(AppCorners.pill)
-                                .background(Color(0x33FFFFFF))
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = "DESTAQUE",
-                                color = Color.White,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
-                            )
-                        }
-                    }
-                }
-
-                Column {
-                    Text(
-                        text = title,
-                        color = Color.White,
-                        fontSize = if (isDominant) 22.sp else 16.sp,
-                        fontWeight = FontWeight.Black
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = subtitle,
-                        color = Color(0xDDFFFFFF),
-                        fontSize = if (isDominant) 13.sp else 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1053,7 +811,7 @@ private fun EmptyListsView(onRefreshClick: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(220.dp)
+            .height(120.dp)
             .clip(AppCorners.xl)
             .background(TvCardBackground)
             .border(1.dp, TvSurfaceVariant, AppCorners.xl)
