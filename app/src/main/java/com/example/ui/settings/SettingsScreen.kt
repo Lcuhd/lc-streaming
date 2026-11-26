@@ -866,12 +866,9 @@ fun SettingsScreen(
                             }
                         )
 
-                        // Pareamento por QR Code (Futuro)
-                        SettingsDisabledCard(
-                            title = stringResource(R.string.settings_qr_pairing),
-                            subtitle = stringResource(R.string.settings_qr_pairing_subtitle),
-                            icon = Icons.Default.QrCode,
-                            badgeText = stringResource(R.string.settings_coming_soon)
+                        // Pareamento por QR Code
+                        SettingsPairingCard(
+                            viewModel = viewModel
                         )
                     }
                 },
@@ -1539,11 +1536,8 @@ private fun MobileSettingsView(
                         }
                     )
 
-                    SettingsDisabledCard(
-                        title = stringResource(R.string.settings_qr_pairing),
-                        subtitle = stringResource(R.string.settings_qr_pairing_subtitle),
-                        icon = Icons.Default.QrCode,
-                        badgeText = stringResource(R.string.settings_coming_soon)
+                    SettingsPairingCard(
+                        viewModel = viewModel
                     )
                 }
                 SettingsSection.ABOUT -> {

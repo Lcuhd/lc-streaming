@@ -122,6 +122,22 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
 
         if (current.currentSection != AppScreenSection.ACTIVATION) return
         if (current.status == ActivationStatus.ACTIVE) return
+
+        requestPairingTokenForCurrentDevice()
+    }
+
+    fun requestSettingsPairingQrCode() {
+        val current = _uiState.value
+
+        if (current.currentSection != AppScreenSection.CONTENT_CATEGORIES) return
+        if (current.status != ActivationStatus.ACTIVE) return
+
+        requestPairingTokenForCurrentDevice()
+    }
+
+    private fun requestPairingTokenForCurrentDevice() {
+        val current = _uiState.value
+
         if (current.isChecking || current.isResolvingStartupRoute) return
         if (current.deviceId.isBlank() || current.key.isBlank()) return
 
