@@ -292,7 +292,7 @@ private fun SeriesHeroHeaderCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (isWideLayout) 360.dp else 230.dp)
+            .height(if (isWideLayout) (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.45f).dp.coerceIn(240.dp, 360.dp) else 230.dp)
             .then(
                 if (isWideLayout) {
                     Modifier.clip(AppCorners.lg)
@@ -424,11 +424,25 @@ private fun SeriesHeroHeaderCard(
                 }
 
                 if (!genre.isNullOrBlank()) {
-                    Text(text = "• $genre", color = TvTextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = "• $genre",
+                        modifier = if (isWideLayout) Modifier
+                        else Modifier.weight(1f, fill = false),
+                        color = TvTextSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 if (!releaseDate.isNullOrBlank()) {
-                    Text(text = "• $releaseDate", color = TvTextMuted, fontSize = 12.sp)
+                    Text(
+                        text = "• $releaseDate",
+                        color = TvTextMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
