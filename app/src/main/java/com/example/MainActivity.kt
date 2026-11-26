@@ -49,15 +49,19 @@ class MainActivity : ComponentActivity() {
                     contentWindowInsets = WindowInsets.safeDrawing
                 ) { innerPadding ->
                     if (uiState.isResolvingStartupRoute) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0xFF050810)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(
-                                color = Color(0xFF0084FF)
-                            )
+                        if (com.example.ui.activation.isTvDevice(this@MainActivity)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(0xFF050810)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    color = Color(0xFF0084FF)
+                                )
+                            }
+                        } else {
+                            com.example.ui.components.MobileStartupLoading()
                         }
                     } else {
                         when (uiState.currentSection) {
