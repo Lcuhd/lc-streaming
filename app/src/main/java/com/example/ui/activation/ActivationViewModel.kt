@@ -257,57 +257,6 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
      * Executa a requisição HTTP POST para o LC Admin com o Device ID e KEY atuais.
      * Preserva integralmente o comportamento original do endpoint /device-status.
      */
-    fun onVerifyActivationClicked() {
-        if (_uiState.value.isChecking) {
-            Log.d(TAG, "Clique no botão 'Verificar' ignorado: requisição já em andamento")
-            return
-        }
-
-        Log.d(TAG, "Clique no botão 'Verificar' detectado! Iniciando verificação...")
-
-        viewModelScope.launch {
-            _uiState.update { it.copy(isChecking = true, toastFeedback = null) }
-
-            val currentDeviceId = _uiState.value.deviceId
-            val currentKey = _uiState.value.key
-
-            Log.d(TAG, "Verificando dispositivo: Device ID='$currentDeviceId', KEY='$currentKey'")
-
-            val response = repository.checkDeviceStatusOnline(currentDeviceId, currentKey)
-
-            when (response) {
-                is LcAdminResponse.Success -> {
-                    Log.i(TAG, "Resposta de sucesso processada: status='${response.statusString}', novo status Compose='${response.activationStatus.title}'")
-                    _uiState.update {
-                        it.copy(
-                            isChecking = false,
-                            status = response.activationStatus,
-                            lastCheckedTimestamp = System.currentTimeMillis(),
-                            toastFeedback = response.displayMessage,
-                            lastFeedbackMessage = response.displayMessage
-                        )
-                    }
-
-                    // Se ativo, consulta as listas e navega automaticamente para Minhas Listas
-                    if (response.activationStatus == ActivationStatus.ACTIVE) {
-                        fetchDeviceLists(navigateToSectionIfActive = true)
-                    }
-                }
-                is LcAdminResponse.Error -> {
-                    Log.w(TAG, "Resposta de erro processada: code=${response.httpCode}, mensagem='${response.displayMessage}'")
-                    _uiState.update {
-                        it.copy(
-                            isChecking = false,
-                            status = if (response.isNetworkOrTimeout) ActivationStatus.CONNECTION_ERROR else it.status,
-                            lastCheckedTimestamp = System.currentTimeMillis(),
-                            toastFeedback = response.displayMessage,
-                            lastFeedbackMessage = response.displayMessage
-                        )
-                    }
-                }
-            }
-        }
-    }
     // Sessão demonstrativa: não modifica a identidade persistida.
     private var restoreReviewSession: (() -> Unit)? = null
 
@@ -409,6 +358,57 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
                         isChecking = false,
                         toastFeedback = "Erro de conexão no acesso de avaliação"
                     )
+                }
+            }
+        }
+    }
+    fun onVerifyActivationClicked() {
+        if (_uiState.value.isChecking) {
+            Log.d(TAG, "Clique no botão 'Verificar' ignorado: requisição já em andamento")
+            return
+        }
+
+        Log.d(TAG, "Clique no botão 'Verificar' detectado! Iniciando verificação...")
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isChecking = true, toastFeedback = null) }
+
+            val currentDeviceId = _uiState.value.deviceId
+            val currentKey = _uiState.value.key
+
+            Log.d(TAG, "Verificando status de ativacao do dispositivo")
+
+            val response = repository.checkDeviceStatusOnline(currentDeviceId, currentKey)
+
+            when (response) {
+                is LcAdminResponse.Success -> {
+                    Log.i(TAG, "Resposta de sucesso processada: status='${response.statusString}', novo status Compose='${response.activationStatus.title}'")
+                    _uiState.update {
+                        it.copy(
+                            isChecking = false,
+                            status = response.activationStatus,
+                            lastCheckedTimestamp = System.currentTimeMillis(),
+                            toastFeedback = response.displayMessage,
+                            lastFeedbackMessage = response.displayMessage
+                        )
+                    }
+
+                    // Se ativo, consulta as listas e navega automaticamente para Minhas Listas
+                    if (response.activationStatus == ActivationStatus.ACTIVE) {
+                        fetchDeviceLists(navigateToSectionIfActive = true)
+                    }
+                }
+                is LcAdminResponse.Error -> {
+                    Log.w(TAG, "Resposta de erro processada: code=${response.httpCode}, mensagem='${response.displayMessage}'")
+                    _uiState.update {
+                        it.copy(
+                            isChecking = false,
+                            status = if (response.isNetworkOrTimeout) ActivationStatus.CONNECTION_ERROR else it.status,
+                            lastCheckedTimestamp = System.currentTimeMillis(),
+                            toastFeedback = response.displayMessage,
+                            lastFeedbackMessage = response.displayMessage
+                        )
+                    }
                 }
             }
         }
