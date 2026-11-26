@@ -197,7 +197,11 @@ fun ActivationScreen(
             )
     ) {
 
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 64.dp)
+        ) {
             val isWideLayout = this.maxWidth >= 680.dp
 
             LazyColumn(
@@ -292,11 +296,20 @@ fun ActivationScreen(
             }
         }
 
+        StatusIndicatorCard(
+            status = uiState.status,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                .widthIn(max = 320.dp)
+                .testTag("status_indicator_card")
+        )
+
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = AppSpacing.xl)
+                .padding(bottom = 68.dp)
         )
     }
 
@@ -448,11 +461,7 @@ private fun ActivationMainCard(
                 )
             }
 
-            // Status do Dispositivo
-            StatusIndicatorCard(
-                status = uiState.status,
-                modifier = Modifier.testTag("status_indicator_card")
-            )
+
 
             // Feedback da última verificação
             AnimatedVisibility(
@@ -1087,66 +1096,38 @@ private fun StatusIndicatorCard(
     status: ActivationStatus,
     modifier: Modifier = Modifier
 ) {
-    val (bgColor, borderColor, textColor) = when (status) {
-        ActivationStatus.WAITING_ACTIVATION -> Triple(StatusWaitingBg, StatusWaitingBorder, StatusWaitingText)
-        ActivationStatus.ACTIVE -> Triple(StatusActiveBg, StatusActiveBorder, StatusActiveText)
-        ActivationStatus.BLOCKED -> Triple(StatusBlockedBg, StatusBlockedBorder, StatusBlockedText)
-        ActivationStatus.EXPIRED -> Triple(StatusExpiredBg, StatusExpiredBorder, StatusExpiredText)
-        ActivationStatus.CONNECTION_ERROR -> Triple(StatusErrorBg, StatusErrorBorder, StatusErrorText)
+    val statusColor = when (status) {
+        ActivationStatus.WAITING_ACTIVATION -> StatusWaitingText
+        ActivationStatus.ACTIVE -> StatusActiveText
+        ActivationStatus.BLOCKED -> StatusBlockedText
+        ActivationStatus.EXPIRED -> StatusExpiredText
+        ActivationStatus.CONNECTION_ERROR -> StatusErrorText
     }
 
-    Box(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(AppCorners.md)
-            .background(bgColor)
-            .border(width = 1.5.dp, color = borderColor, shape = AppCorners.md)
-            .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.md)
+            .clip(AppCorners.lg)
+            .background(Color(0xFF0B1932))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(textColor)
-                )
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(statusColor)
+        )
 
-                Text(
-                    text = "Status: ",
-                    color = TvTextSecondary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
-                )
-
-                Text(
-                    text = status.title,
-                    color = textColor,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Icon(
-                imageVector = when (status) {
-                    ActivationStatus.WAITING_ACTIVATION -> Icons.Default.HourglassEmpty
-                    ActivationStatus.ACTIVE -> Icons.Default.CheckCircle
-                    else -> Icons.Default.Info
-                },
-                contentDescription = status.title,
-                tint = textColor,
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        Text(
+            text = status.title,
+            color = Color(0xFFE0E8F5),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium)
     }
 }
+
 
 @Composable
 private fun FooterAdminNotice() {
