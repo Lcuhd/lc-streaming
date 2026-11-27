@@ -513,29 +513,36 @@ fun SettingsScreen(
                             color = TvTextSecondary,
                             fontSize = 13.sp
                         )
-                        androidx.compose.foundation.text.BasicTextField(
-                            value = parentalPinInput,
-                            onValueChange = { newValue ->
-                                if (newValue.length <= 4 && newValue.all { it.isDigit() }) {
-                                    parentalPinInput = newValue
-                                }
-                            },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
-                                .clip(AppCorners.md)
-                                .background(TvCardBackground)
-                                .border(1.dp, TvSurfaceVariant, AppCorners.md)
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            textStyle = androidx.compose.ui.text.TextStyle(
-                                color = Color.White,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
+                        if (com.example.ui.activation.isTvDevice(context)) {
+                            TvParentalPinInput(
+                                value = parentalPinInput,
+                                onValueChange = { parentalPinInput = it }
                             )
-                        )
+                        } else {
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = parentalPinInput,
+                                onValueChange = { newValue ->
+                                    if (newValue.length <= 4 && newValue.all { it.isDigit() }) {
+                                        parentalPinInput = newValue
+                                    }
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .clip(AppCorners.md)
+                                    .background(TvCardBackground)
+                                    .border(1.dp, TvSurfaceVariant, AppCorners.md)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                textStyle = androidx.compose.ui.text.TextStyle(
+                                    color = Color.White,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            )
+                        }
                     }
                 },
                 confirmButton = {

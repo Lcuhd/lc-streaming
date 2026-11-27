@@ -1089,29 +1089,39 @@ fun CategoriesScreen(
                             color = TvTextSecondary,
                             fontSize = 13.sp
                         )
-                        androidx.compose.foundation.text.BasicTextField(
-                            value = pinPromptInput,
-                            onValueChange = { newValue ->
-                                if (newValue.length <= 4 && newValue.all { it.isDigit() }) {
-                                    pinPromptInput = newValue
-                                }
-                            },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
-                                .clip(AppCorners.md)
-                                .background(TvCardBackground)
-                                .border(1.dp, TvSurfaceVariant, AppCorners.md)
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            textStyle = androidx.compose.ui.text.TextStyle(
-                                color = Color.White,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
+                        if (com.example.ui.activation.isTvDevice(
+                                androidx.compose.ui.platform.LocalContext.current
                             )
-                        )
+                        ) {
+                            com.example.ui.settings.TvParentalPinInput(
+                                value = pinPromptInput,
+                                onValueChange = { pinPromptInput = it }
+                            )
+                        } else {
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = pinPromptInput,
+                                onValueChange = { newValue ->
+                                    if (newValue.length <= 4 && newValue.all { it.isDigit() }) {
+                                        pinPromptInput = newValue
+                                    }
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .clip(AppCorners.md)
+                                    .background(TvCardBackground)
+                                    .border(1.dp, TvSurfaceVariant, AppCorners.md)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                textStyle = androidx.compose.ui.text.TextStyle(
+                                    color = Color.White,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            )
+                        }
                     }
                 },
                 confirmButton = {
