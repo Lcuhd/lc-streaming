@@ -2658,6 +2658,7 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
                 )
                 refreshSeriesDetailsProgress(listId, seriesId)
                 refreshHomeContinueWatching()
+
             }
         } else if (playerState.channel.streamType == "movie") {
             val movieId = playerState.channel.streamId
@@ -3137,7 +3138,8 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
-        val channelsList = catState?.liveStreamsState?.channels ?: emptyList()
+        val channelsList = (catState?.liveStreamsState?.channels ?: emptyList())
+            .filterNot { isChannelProtected(it) }
         if (channelsList.isEmpty()) {
             Log.w(TAG, "Troca de canal ignorada: lista de canais vazia na categoria")
             return
@@ -3379,6 +3381,7 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
         // 3. Se for um canal/mídia individual, checa se a categoria pai é protegida
         if (protectionType == "CHANNEL") {
             val parentCategoryId = when (contentType) {
+                "LIVE" -> catState?.liveStreamsState?.channels?.firstOrNull { it.streamId == targetId }?.categoryId
                 "VOD" -> catState?.vodStreamsState?.movies?.firstOrNull { it.streamId == targetId }?.categoryId
                 "SERIES" -> catState?.seriesCategories?.firstOrNull { cat -> catState.seriesState?.seriesList?.any { it.seriesId == targetId && it.categoryId == cat.categoryId } == true }?.categoryId
                 else -> null
@@ -3388,6 +3391,7 @@ class ActivationViewModel(application: Application) : AndroidViewModel(applicati
                 val catKey = "${listId}_CATEGORY_${contentType}_${parentCategoryId}"
                 if (!_sessionUnlockedTargets.value.contains(catKey)) {
                     val parentCatName = when (contentType) {
+                        "LIVE" -> catState?.liveCategories?.firstOrNull { it.categoryId == parentCategoryId }?.categoryName
                         "VOD" -> catState?.vodCategories?.firstOrNull { it.categoryId == parentCategoryId }?.categoryName
                         "SERIES" -> catState?.seriesCategories?.firstOrNull { it.categoryId == parentCategoryId }?.categoryName
                         else -> null
