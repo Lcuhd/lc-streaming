@@ -1461,96 +1461,126 @@ private fun PlayerBottomControls(
 
         // RODAPÉ DA TV AO VIVO OU INFORMAÇÕES VOD
         if (isLiveTv) {
-            // INTERFACE LIMPA DE TV AO VIVO (Logo + Nome + EPG Amplo - Sem botões poluindo)
+            // INTERFACE LIMPA DE TV AO VIVO (Logo + Nome + EPG Amplo + Botão Zoom à direita)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF142033)),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    if (!channel.streamIcon.isNullOrBlank()) {
-                        AsyncImage(
-                            model = channel.streamIcon,
-                            contentDescription = "Logo de ${channel.name}",
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(4.dp),
-                            contentScale = ContentScale.Fit
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.LiveTv,
-                            contentDescription = null,
-                            tint = TvSecondaryBlue,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF142033)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        if (channel.num != null) {
-                            Text(
-                                text = "#${channel.num}",
-                                color = TvSecondaryBlue,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
+                        if (!channel.streamIcon.isNullOrBlank()) {
+                            AsyncImage(
+                                model = channel.streamIcon,
+                                contentDescription = "Logo de ${channel.name}",
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(4.dp),
+                                contentScale = ContentScale.Fit
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.LiveTv,
+                                contentDescription = null,
+                                tint = TvSecondaryBlue,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
-                        Text(
-                            text = channel.name,
-                            color = Color.White,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
 
-                    Spacer(modifier = Modifier.height(3.dp))
-
-                    when {
-                        epgState?.isLoading == true -> {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (channel.num != null) {
+                                Text(
+                                    text = "#${channel.num}",
+                                    color = TvSecondaryBlue,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
                             Text(
-                                text = "Carregando guia EPG...",
-                                color = TvTextMuted,
-                                fontSize = 13.sp
-                            )
-                        }
-                        epgState?.hasEpg == true -> {
-                            val current = epgState.currentProgram
-                            val next = epgState.nextProgram
-                            val currentTitle = current?.title.orEmpty()
-                            val currentTimes = current?.timeRangeFormatted?.let { " ($it)" }.orEmpty()
-                            val nextInfo = next?.let { " • Próximo: ${it.title}${if (!it.startTimeFormatted.isNullOrBlank()) " (${it.startTimeFormatted})" else ""}" }.orEmpty()
-
-                            Text(
-                                text = "$currentTitle$currentTimes$nextInfo",
-                                color = StatusActiveText,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 2,
+                                text = channel.name,
+                                color = Color.White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        else -> {
-                            Text(
-                                text = "Programação indisponível",
-                                color = TvTextMuted,
-                                fontSize = 13.sp
-                            )
+
+                        Spacer(modifier = Modifier.height(3.dp))
+
+                        when {
+                            epgState?.isLoading == true -> {
+                                Text(
+                                    text = "Carregando guia EPG...",
+                                    color = TvTextMuted,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            epgState?.hasEpg == true -> {
+                                val current = epgState.currentProgram
+                                val next = epgState.nextProgram
+                                val currentTitle = current?.title.orEmpty()
+                                val currentTimes = current?.timeRangeFormatted?.let { " ($it)" }.orEmpty()
+                                val nextInfo = next?.let { " • Próximo: ${it.title}${if (!it.startTimeFormatted.isNullOrBlank()) " (${it.startTimeFormatted})" else ""}" }.orEmpty()
+
+                                Text(
+                                    text = "$currentTitle$currentTimes$nextInfo",
+                                    color = StatusActiveText,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            else -> {
+                                Text(
+                                    text = "Programação indisponível",
+                                    color = TvTextMuted,
+                                    fontSize = 13.sp
+                                )
+                            }
                         }
                     }
+                }
+
+                // Lado Direito da TV ao Vivo: Botão de Zoom/Proporção de Imagem (apenas ícone)
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(TvSurface)
+                        .border(1.dp, TvSurfaceVariant, CircleShape)
+                        .tvFocusable(
+                            shape = CircleShape,
+                            focusBorderColor = TvFocusBorder,
+                            focusedScale = 1.1f,
+                            onClick = onToggleAspectRatio
+                        )
+                        .testTag("btn_live_aspect_ratio"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AspectRatio,
+                        contentDescription = "Proporção de Tela / Zoom",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         } else {
