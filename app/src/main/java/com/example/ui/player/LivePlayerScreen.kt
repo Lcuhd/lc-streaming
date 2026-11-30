@@ -47,7 +47,10 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -140,6 +143,12 @@ private fun Context.findActivity(): Activity? {
     return null
 }
 
+enum class AspectRatioMode(val label: String, val resizeMode: Int) {
+    ORIGINAL("Original", AspectRatioFrameLayout.RESIZE_MODE_FIT),
+    FILL("Preencher", AspectRatioFrameLayout.RESIZE_MODE_FILL),
+    ZOOM("Zoom", AspectRatioFrameLayout.RESIZE_MODE_ZOOM)
+}
+
 /**
  * Tela de reprodução em tela cheia compartilhada para TV ao vivo, Filmes e Séries.
  */
@@ -221,10 +230,15 @@ fun LivePlayerScreen(
         }
     }
 
+    var currentAspectRatioMode by remember { mutableStateOf(AspectRatioMode.ORIGINAL) }
+    var showAspectRatioBadge by remember { mutableStateOf(false) }
+    var hasUsedSkipIntro by remember(playerState.playbackUrl, playerState.episodeId) { mutableStateOf(false) }
+    var showSkipIntroBadge by remember { mutableStateOf(false) }
+
     val exoPlayer = remember(context) {
         ExoPlayer.Builder(context)
-            .setSeekBackIncrementMs(10000)
-            .setSeekForwardIncrementMs(10000)
+            .setSeekBackIncrementMs(30000)
+            .setSeekForwardIncrementMs(30000)
             .build()
     }
 
@@ -364,6 +378,20 @@ fun LivePlayerScreen(
         }
     }
 
+    LaunchedEffect(showAspectRatioBadge) {
+        if (showAspectRatioBadge) {
+            delay(2000)
+            showAspectRatioBadge = false
+        }
+    }
+
+    LaunchedEffect(showSkipIntroBadge) {
+        if (showSkipIntroBadge) {
+            delay(2000)
+            showSkipIntroBadge = false
+        }
+    }
+
     // Auto-ocultação do OSD após 5 segundos de inatividade
     LaunchedEffect(isControlsVisible, isPlaying, isBuffering, showAudioModal, showSubtitlesModal, showChannelZappingBox) {
         if (isControlsVisible && isPlaying && !isBuffering && playbackError == null && !showAudioModal && !showSubtitlesModal && !showChannelZappingBox) {
@@ -470,7 +498,11 @@ fun LivePlayerScreen(
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                    resizeMode = currentAspectRatioMode.resizeMode
                 }
+            },
+            update = { playerView ->
+                playerView.resizeMode = currentAspectRatioMode.resizeMode
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -655,6 +687,62 @@ fun LivePlayerScreen(
                         .padding(start = 24.dp, top = 20.dp, end = 24.dp)
                 )
 
+                val canShowSkipIntro = (isSeries || playerState.episodeId != null) && !hasUsedSkipIntro && currentPositionMs in 1L..180000L
+
+                // Botão Flutuante "Pular Abertura" no Canto Inferior Direito (Acima da Barra de Controles)
+                AnimatedVisibility(
+                    visible = canShowSkipIntro,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 28.dp, bottom = 229.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Color(0xFF0084FF))
+                            .border(1.dp, Color.White, RoundedCornerShape(24.dp))
+                            .tvFocusable(
+                                shape = RoundedCornerShape(24.dp),
+                                focusBorderColor = Color.White,
+                                focusedScale = 1.08f,
+                                onClick = {
+                                    val dur = exoPlayer.duration.coerceAtLeast(0L)
+                                    val target = (exoPlayer.currentPosition + 90000L).coerceAtMost(if (dur > 0) dur else Long.MAX_VALUE)
+                                    exoPlayer.seekTo(target)
+                                    hasUsedSkipIntro = true
+                                    showSkipIntroBadge = true
+                                    try {
+                                        playPauseFocusRequester.requestFocus()
+                                    } catch (_: Exception) {}
+                                }
+                            )
+                            .padding(horizontal = 16.dp)
+                            .testTag("btn_player_skip_intro"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FastForward,
+                                contentDescription = "Pular Abertura",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Pular Abertura",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
                 PlayerBottomControls(
                     channel = playerState.channel,
                     epgState = playerState.epgState,
@@ -663,6 +751,15 @@ fun LivePlayerScreen(
                     durationMs = durationMs,
                     audioTracksCount = audioTracks.size,
                     subtitleTracksCount = subtitleTracks.size,
+                    aspectRatioLabel = currentAspectRatioMode.label,
+                    onToggleAspectRatio = {
+                        currentAspectRatioMode = when (currentAspectRatioMode) {
+                            AspectRatioMode.ORIGINAL -> AspectRatioMode.FILL
+                            AspectRatioMode.FILL -> AspectRatioMode.ZOOM
+                            AspectRatioMode.ZOOM -> AspectRatioMode.ORIGINAL
+                        }
+                        showAspectRatioBadge = true
+                    },
                     onPreviousChannel = onPreviousChannel,
                     onNextChannel = onNextChannel,
                     onSeekRelative = { offsetMs ->
@@ -686,6 +783,78 @@ fun LivePlayerScreen(
                         .align(Alignment.BottomCenter)
                         .padding(start = 24.dp, end = 24.dp, bottom = 24.dp)
                 )
+            }
+        }
+
+        // Toast Badge de Proporção de Tela / Zoom
+        AnimatedVisibility(
+            visible = showAspectRatioBadge,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 70.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xEE0D1B2A))
+                    .border(1.dp, TvSecondaryBlue, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 18.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AspectRatio,
+                        contentDescription = null,
+                        tint = TvSecondaryBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Proporção: ${currentAspectRatioMode.label}",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // Toast Badge de Abertura Pulada
+        AnimatedVisibility(
+            visible = showSkipIntroBadge,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 115.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xEE0084FF))
+                    .border(1.dp, Color.White, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 18.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FastForward,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Abertura pulada (+90s)",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
 
@@ -935,6 +1104,8 @@ private fun PlayerBottomControls(
     durationMs: Long = 0L,
     audioTracksCount: Int = 0,
     subtitleTracksCount: Int = 0,
+    aspectRatioLabel: String = "Original",
+    onToggleAspectRatio: () -> Unit = {},
     onPreviousChannel: () -> Unit = {},
     onNextChannel: () -> Unit = {},
     onSeekRelative: (offsetMs: Long) -> Unit = {},
@@ -1020,134 +1191,15 @@ private fun PlayerBottomControls(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.Center,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // Lado Esquerdo: Recursos Secundários (Áudio, Legendas)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f, fill = false)
                 ) {
-                    if (channel.streamType == "series") {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(TvSurface)
-                                .border(1.dp, TvSurfaceVariant, CircleShape)
-                                .tvFocusable(
-                                    shape = CircleShape,
-                                    focusBorderColor = TvFocusBorder,
-                                    focusedScale = 1.1f,
-                                    onClick = onPreviousChannel
-                                )
-                                .testTag("btn_player_prev_channel"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.KeyboardArrowUp,
-                                contentDescription = "Anterior",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .height(38.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(TvSurface)
-                            .border(1.dp, TvSurfaceVariant, RoundedCornerShape(20.dp))
-                            .tvFocusable(
-                                shape = RoundedCornerShape(20.dp),
-                                focusBorderColor = TvFocusBorder,
-                                focusedScale = 1.08f,
-                                onClick = { onSeekRelative(-10000L) }
-                            )
-                            .padding(horizontal = 10.dp)
-                            .testTag("btn_player_seek_back_10"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "-10s",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(TvSecondaryBlue)
-                            .tvFocusable(
-                                shape = CircleShape,
-                                focusBorderColor = Color.White,
-                                focusedScale = 1.1f,
-                                onClick = onPlayPauseToggle
-                            )
-                            .focusRequester(playPauseFocusRequester)
-                            .testTag("btn_player_play_pause"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (isPlaying) "Pausar" else "Reproduzir",
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .height(38.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(TvSurface)
-                            .border(1.dp, TvSurfaceVariant, RoundedCornerShape(20.dp))
-                            .tvFocusable(
-                                shape = RoundedCornerShape(20.dp),
-                                focusBorderColor = TvFocusBorder,
-                                focusedScale = 1.08f,
-                                onClick = { onSeekRelative(10000L) }
-                            )
-                            .padding(horizontal = 10.dp)
-                            .testTag("btn_player_seek_forward_10"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "+10s",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    if (channel.streamType == "series") {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(TvSurface)
-                                .border(1.dp, TvSurfaceVariant, CircleShape)
-                                .tvFocusable(
-                                    shape = CircleShape,
-                                    focusBorderColor = TvFocusBorder,
-                                    focusedScale = 1.1f,
-                                    onClick = onNextChannel
-                                )
-                                .testTag("btn_player_next_channel"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.KeyboardArrowDown,
-                                contentDescription = "Próximo",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
                     if (audioTracksCount > 1) {
                         Box(
                             modifier = Modifier
@@ -1220,6 +1272,163 @@ private fun PlayerBottomControls(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Centro: Bloco Principal Exclusivo (-30s | Play/Pause | +30s)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (channel.streamType == "series") {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(TvSurface)
+                                .border(1.dp, TvSurfaceVariant, CircleShape)
+                                .tvFocusable(
+                                    shape = CircleShape,
+                                    focusBorderColor = TvFocusBorder,
+                                    focusedScale = 1.1f,
+                                    onClick = onPreviousChannel
+                                )
+                                .testTag("btn_player_prev_channel"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowUp,
+                                contentDescription = "Anterior",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(TvSurface)
+                            .border(1.dp, TvSurfaceVariant, RoundedCornerShape(20.dp))
+                            .tvFocusable(
+                                shape = RoundedCornerShape(20.dp),
+                                focusBorderColor = TvFocusBorder,
+                                focusedScale = 1.08f,
+                                onClick = { onSeekRelative(-30000L) }
+                            )
+                            .padding(horizontal = 10.dp)
+                            .testTag("btn_player_seek_back_30"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "-30s",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(TvSecondaryBlue)
+                            .tvFocusable(
+                                shape = CircleShape,
+                                focusBorderColor = Color.White,
+                                focusedScale = 1.1f,
+                                onClick = onPlayPauseToggle
+                            )
+                            .focusRequester(playPauseFocusRequester)
+                            .testTag("btn_player_play_pause"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "Pausar" else "Reproduzir",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(TvSurface)
+                            .border(1.dp, TvSurfaceVariant, RoundedCornerShape(20.dp))
+                            .tvFocusable(
+                                shape = RoundedCornerShape(20.dp),
+                                focusBorderColor = TvFocusBorder,
+                                focusedScale = 1.08f,
+                                onClick = { onSeekRelative(30000L) }
+                            )
+                            .padding(horizontal = 10.dp)
+                            .testTag("btn_player_seek_forward_30"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "+30s",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (channel.streamType == "series") {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(TvSurface)
+                                .border(1.dp, TvSurfaceVariant, CircleShape)
+                                .tvFocusable(
+                                    shape = CircleShape,
+                                    focusBorderColor = TvFocusBorder,
+                                    focusedScale = 1.1f,
+                                    onClick = onNextChannel
+                                )
+                                .testTag("btn_player_next_channel"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Próximo",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Lado Direito: Botão de Zoom/Proporção de Imagem (apenas ícone) + Recarregar
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(TvSurface)
+                            .border(1.dp, TvSurfaceVariant, CircleShape)
+                            .tvFocusable(
+                                shape = CircleShape,
+                                focusBorderColor = TvFocusBorder,
+                                focusedScale = 1.1f,
+                                onClick = onToggleAspectRatio
+                            )
+                            .testTag("btn_player_aspect_ratio"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AspectRatio,
+                            contentDescription = "Proporção de Tela / Zoom",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
 
                     Box(
