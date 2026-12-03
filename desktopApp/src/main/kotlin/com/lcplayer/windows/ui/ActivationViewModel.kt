@@ -28,6 +28,7 @@ import com.lcplayer.windows.model.VodStreamsResult
 import com.lcplayer.windows.model.XtreamCategorySummary
 import com.lcplayer.windows.model.FavoriteContentType
 import com.lcplayer.windows.model.FavoriteItem
+import com.lcplayer.windows.network.PairingTokenResponse
 import com.lcplayer.windows.repository.DeviceCheckResult
 import com.lcplayer.windows.repository.WindowsDeviceRepository
 import com.lcplayer.windows.security.*
@@ -37,6 +38,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -142,7 +145,12 @@ data class ActivationUiState(
     val isContentUnlocked: Boolean = false,
     val isPromptingPinForPlayback: Boolean = false,
     val pendingProtectedAction: (() -> Unit)? = null,
-    val favoritesList: List<FavoriteItem> = emptyList()
+    val favoritesList: List<FavoriteItem> = emptyList(),
+    val pairingUrl: String? = null,
+    val pairingCode: String? = null,
+    val pairingExpiresAt: Long = 0L,
+    val isLoadingPairing: Boolean = false,
+    val pairingErrorMessage: String? = null
 ) {
     val parentalPinConfigured: Boolean get() = credentials?.parentalPinHash != null
 
@@ -341,6 +349,63 @@ class ActivationViewModel(
         )
     }
 
+    /** Inicializa somente a instancia isolada, a partir da autorizacao online ja obtida. */
+    internal fun initializeReviewSession() {
+        check(repository.isReviewRepository())
+        check(_uiState.value.credentials == null)
+        loadCredentialsSync()
+        val lists = repository.getListSummaries()
+        check(lists.isNotEmpty() && _uiState.value.credentials?.status == ActivationStatus.ACTIVE)
+        _uiState.value = _uiState.value.copy(listSummaries = lists, isOnlineConfirmed = true)
+        if (lists.size == 1) selectListAndOpenHome(lists.single().id)
+    }
+
+    internal fun closeReviewSession() {
+        check(repository.isReviewRepository())
+        stopAutoCheck()
+        scope.cancel()
+        repository.closeReviewRepository()
+        _uiState.value = ActivationUiState()
+    }
+
+    private var autoCheckJob: Job? = null
+    private var autoCheckIntervalMs = 5_000L
+
+    internal fun startAutoCheckIfNeeded() {
+        if (autoCheckJob?.isActive == true) return
+        if (repository.isReviewRepository()) return
+        autoCheckJob = scope.launch(ioDispatcher) {
+            while (isActive) {
+                delay(autoCheckIntervalMs)
+                val creds = _uiState.value.credentials
+                if (creds?.status == ActivationStatus.ACTIVE && _uiState.value.isOnlineConfirmed) {
+                    stopAutoCheck()
+                    break
+                }
+                if (!_uiState.value.isCheckingOnline && !_uiState.value.isLoadingLocal) {
+                    try {
+                        val isSuccess = checkStatusOnlineInternal()
+                        if (isSuccess && _uiState.value.credentials?.status == ActivationStatus.ACTIVE) {
+                            stopAutoCheck()
+                            break
+                        } else if (!isSuccess || _uiState.value.networkErrorMessage != null) {
+                            autoCheckIntervalMs = (autoCheckIntervalMs * 2).coerceAtMost(120_000L)
+                        } else {
+                            autoCheckIntervalMs = 5_000L
+                        }
+                    } catch (_: Exception) {
+                        autoCheckIntervalMs = (autoCheckIntervalMs * 2).coerceAtMost(120_000L)
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun stopAutoCheck() {
+        autoCheckJob?.cancel()
+        autoCheckJob = null
+    }
+
     // Cache em memória de EPG por streamId (válido por 15 minutos)
     private val epgCache = ConcurrentHashMap<String, Pair<Long, ShortEpgState>>()
     private var epgFetchJob: Job? = null
@@ -425,6 +490,9 @@ class ActivationViewModel(
                 )
                 // Inicia operação coordenada online
                 checkStatusOnlineInternal()
+                if (_uiState.value.credentials?.status != ActivationStatus.ACTIVE) {
+                    startAutoCheckIfNeeded()
+                }
             } catch (e: IdentityCorruptedException) {
                 _uiState.value = _uiState.value.copy(
                     isLoadingLocal = false,
@@ -549,6 +617,48 @@ class ActivationViewModel(
         }
 
         return true
+    }
+
+    fun fetchPairingToken() {
+        if (repository.isReviewRepository()) return
+        if (_uiState.value.credentials?.status == ActivationStatus.ACTIVE) return
+        if (_uiState.value.isLoadingPairing) return
+        _uiState.value = _uiState.value.copy(isLoadingPairing = true, pairingErrorMessage = null)
+        scope.launch(ioDispatcher) {
+            if (_uiState.value.credentials?.status == ActivationStatus.ACTIVE) {
+                _uiState.value = _uiState.value.copy(isLoadingPairing = false)
+                return@launch
+            }
+            try {
+                when (val res = repository.requestPairingToken()) {
+                    is PairingTokenResponse.Success -> {
+                        if (_uiState.value.credentials?.status == ActivationStatus.ACTIVE) {
+                            _uiState.value = _uiState.value.copy(isLoadingPairing = false)
+                            return@launch
+                        }
+                        val expiresAt = res.result.expiresAtMillis
+                        _uiState.value = _uiState.value.copy(
+                            isLoadingPairing = false,
+                            pairingUrl = res.result.pairingUrl,
+                            pairingCode = res.result.code,
+                            pairingExpiresAt = expiresAt,
+                            pairingErrorMessage = null
+                        )
+                    }
+                    is PairingTokenResponse.Error -> {
+                        _uiState.value = _uiState.value.copy(
+                            isLoadingPairing = false,
+                            pairingErrorMessage = res.displayMessage
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isLoadingPairing = false,
+                    pairingErrorMessage = "Falha ao acessar armazenamento local para ID de instalação"
+                )
+            }
+        }
     }
 
     /**
@@ -2635,6 +2745,9 @@ class ActivationViewModel(
         )
 
         val checkResult = repository.checkDeviceStatusAndListsOnline()
+        if (checkResult !is DeviceCheckResult.Success || checkResult.activationStatus != ActivationStatus.ACTIVE) {
+            startAutoCheckIfNeeded()
+        }
         val reloadedCreds = repository.getDeviceCredentials()
         val updatedSummaries = repository.getListSummaries()
         val savedPrimaryId = repository.getPrimaryListId()
@@ -2653,7 +2766,8 @@ class ActivationViewModel(
                 var nextSelectedId: String? = null
                 var shouldAutoOpenHome = false
 
-                if (checkResult.activationStatus == ActivationStatus.ACTIVE) {
+                val isNowActive = checkResult.activationStatus == ActivationStatus.ACTIVE
+                if (isNowActive) {
                     when {
                         updatedSummaries.size == 1 -> {
                             nextSelectedId = updatedSummaries[0].id
@@ -2696,6 +2810,10 @@ class ActivationViewModel(
                     isHomeActive = shouldAutoOpenHome,
                     isCheckingOnline = false,
                     isOnlineConfirmed = true,
+                    pairingUrl = if (isNowActive) null else _uiState.value.pairingUrl,
+                    pairingCode = if (isNowActive) null else _uiState.value.pairingCode,
+                    pairingExpiresAt = if (isNowActive) 0L else _uiState.value.pairingExpiresAt,
+                    isLoadingPairing = if (isNowActive) false else _uiState.value.isLoadingPairing,
                     liveCategories = if (listChangedOrRemoved) emptyList() else _uiState.value.liveCategories,
                     selectedLiveCategoryId = if (listChangedOrRemoved) null else _uiState.value.selectedLiveCategoryId,
                     liveCategoriesErrorMessage = if (listChangedOrRemoved) null else _uiState.value.liveCategoriesErrorMessage,

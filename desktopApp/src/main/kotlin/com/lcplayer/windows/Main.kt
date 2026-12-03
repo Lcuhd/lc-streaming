@@ -2,10 +2,9 @@ package com.lcplayer.windows
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -32,9 +32,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -44,6 +47,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -68,14 +73,22 @@ import com.lcplayer.windows.ui.LiveTvScreen
 import com.lcplayer.windows.ui.SeriesCatalogScreen
 import com.lcplayer.windows.ui.SettingsScreen
 import com.lcplayer.windows.ui.VodMoviesScreen
+import com.lcplayer.windows.ui.openWindowsReviewRuntime
+import com.lcplayer.windows.ui.WindowsReviewRuntimeResult
+import com.lcplayer.windows.ui.TrialAccessDialog
 import com.lcplayer.windows.ui.theme.LCPlayerTheme
 import com.lcplayer.windows.ui.theme.StatusErrorText
 import com.lcplayer.windows.ui.theme.TvSecondaryBlue
 import com.lcplayer.windows.ui.theme.TvSurfaceVariant
 import com.lcplayer.windows.ui.theme.TvTextPrimary
 import com.lcplayer.windows.ui.theme.TvTextSecondary
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 fun main() = application {
     remember {
@@ -99,13 +112,72 @@ fun main() = application {
     val viewModel = remember { ActivationViewModel(repository) }
     remember { viewModel.initialize() }
 
-    val uiState by viewModel.uiState.collectAsState()
+    var reviewViewModel by remember { mutableStateOf<ActivationViewModel?>(null) }
+    var isTrialModalVisible by remember { mutableStateOf(false) }
+    var trialErrorMessage by remember { mutableStateOf<String?>(null) }
+    var trialIsLoading by remember { mutableStateOf(false) }
+    var trialPinRequired by remember { mutableStateOf(false) }
+    var pendingTrialDeviceId by remember { mutableStateOf("") }
+    var pendingTrialKey by remember { mutableStateOf("") }
+    var reviewJob by remember { mutableStateOf<Job?>(null) }
+
+    val activeViewModel = reviewViewModel ?: viewModel
+    val activeUiState by activeViewModel.uiState.collectAsState()
+
+    val runReview: (String, String, String?) -> Unit = { dId, k, pin ->
+        trialIsLoading = true
+        trialErrorMessage = null
+        reviewJob?.cancel()
+        reviewJob = CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+            try {
+                when (val res = openWindowsReviewRuntime(repository, dId, k, pin)) {
+                    is WindowsReviewRuntimeResult.Granted -> {
+                        withContext(Dispatchers.Main) {
+                            if (isActive) {
+                                reviewViewModel = res.viewModel
+                                isTrialModalVisible = false
+                                trialIsLoading = false
+                                trialPinRequired = false
+                                trialErrorMessage = null
+                                pendingTrialDeviceId = ""
+                                pendingTrialKey = ""
+                            } else {
+                                res.viewModel.closeReviewSession()
+                            }
+                        }
+                    }
+                    is WindowsReviewRuntimeResult.Rejected -> {
+                        withContext(Dispatchers.Main) {
+                            if (isActive) {
+                                trialErrorMessage = res.displayMessage
+                                trialIsLoading = false
+                            }
+                        }
+                    }
+                    is WindowsReviewRuntimeResult.PinRequired -> {
+                        withContext(Dispatchers.Main) {
+                            if (isActive) {
+                                pendingTrialDeviceId = dId
+                                pendingTrialKey = k
+                                trialPinRequired = true
+                                trialIsLoading = false
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    trialIsLoading = false
+                }
+            }
+        }
+    }
 
     val windowState = rememberWindowState(size = DpSize(1280.dp, 720.dp))
 
     // Atualização reativa da propriedade windowState.placement para alternar o modo tela cheia do Windows
-    LaunchedEffect(uiState.isFullscreen) {
-        windowState.placement = if (uiState.isFullscreen) {
+    LaunchedEffect(activeUiState.isFullscreen) {
+        windowState.placement = if (activeUiState.isFullscreen) {
             WindowPlacement.Fullscreen
         } else {
             WindowPlacement.Floating
@@ -113,8 +185,12 @@ fun main() = application {
     }
 
     Window(
-        onCloseRequest = ::exitApplication,
-        title = "LC Player",
+        onCloseRequest = {
+            reviewJob?.cancel()
+            reviewViewModel?.closeReviewSession()
+            exitApplication()
+        },
+        title = if (reviewViewModel != null) "LC Player — Avaliação" else "LC Player",
         state = windowState,
         undecorated = true, // FIXO E PERMANENTE DESDE A INICIALIZAÇÃO (NUNCA ALTERADO EM TEMPO DE EXECUÇÃO)
         onPreviewKeyEvent = { false }
@@ -124,43 +200,124 @@ fun main() = application {
 
         LCPlayerTheme {
             Column(modifier = Modifier.fillMaxSize().background(Color(0xFF040810))) {
-                // Exibe a barra de título customizada escura APENAS no modo janela (!uiState.isFullscreen)
-                if (!uiState.isFullscreen) {
+                // Exibe a barra de título customizada escura APENAS no modo janela (!activeUiState.isFullscreen)
+                if (!activeUiState.isFullscreen) {
                     CustomTitleBar(
-                        title = "LC Player",
+                        title = if (reviewViewModel != null) "LC Player — Avaliação" else "LC Player",
                         windowState = windowState,
-                        onCloseRequest = ::exitApplication
+                        onCloseRequest = {
+                            reviewJob?.cancel()
+                            reviewViewModel?.closeReviewSession()
+                            exitApplication()
+                        },
+                        isReviewActive = reviewViewModel != null,
+                        onEndReview = {
+                            reviewJob?.cancel()
+                            reviewViewModel?.closeReviewSession()
+                            reviewViewModel = null
+                            pendingTrialDeviceId = ""
+                            pendingTrialKey = ""
+                        }
                     )
                 }
 
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     MainAppContent(
-                        uiState = uiState,
-                        viewModel = viewModel,
-                        onCheckStatusOnline = { viewModel.checkStatusOnline() },
-                        onRetryLoad = { viewModel.initialize() },
-                        onSelectListAndOpenHome = { listId -> viewModel.selectListAndOpenHome(listId) },
-                        onTogglePrimaryList = { listId -> viewModel.togglePrimaryList(listId) },
-                        onReturnToListsFromHome = { viewModel.returnToListsFromHome() },
-                        onOpenNavSection = { section -> viewModel.openNavSection(section) },
-                        onSelectLiveCategory = { categoryId -> viewModel.selectLiveCategory(categoryId) },
-                        onRefreshLiveCategories = { viewModel.loadLiveCategoriesForSelectedList(forceRefresh = true) },
-                        onSelectStreamChannel = { streamId -> viewModel.selectStreamChannel(streamId) },
-                        onUpdateChannelSearchQuery = { query -> viewModel.updateChannelSearchQuery(query) },
-                        onRefreshCategoryStreams = { catId, catName -> viewModel.loadLiveStreamsForCategory(catId, catName, forceRefresh = true) },
-                        onLoadAllLiveStreams = { forceRefresh -> viewModel.loadAllLiveStreamsForSelectedList(forceRefresh) },
-                        onResolvePlaybackUrl = { streamId, ext -> viewModel.resolveLiveStreamPlaybackUrl(streamId, ext) },
-                        onToggleFullscreen = { viewModel.toggleFullscreen() }
+                        uiState = activeUiState,
+                        viewModel = activeViewModel,
+                        onCheckStatusOnline = { activeViewModel.checkStatusOnline() },
+                        onRetryLoad = { activeViewModel.initialize() },
+                        onSelectListAndOpenHome = { listId -> activeViewModel.selectListAndOpenHome(listId) },
+                        onTogglePrimaryList = { listId -> activeViewModel.togglePrimaryList(listId) },
+                        onReturnToListsFromHome = { activeViewModel.returnToListsFromHome() },
+                        onOpenNavSection = { section -> activeViewModel.openNavSection(section) },
+                        onSelectLiveCategory = { categoryId -> activeViewModel.selectLiveCategory(categoryId) },
+                        onRefreshLiveCategories = { activeViewModel.loadLiveCategoriesForSelectedList(forceRefresh = true) },
+                        onSelectStreamChannel = { streamId -> activeViewModel.selectStreamChannel(streamId) },
+                        onUpdateChannelSearchQuery = { query -> activeViewModel.updateChannelSearchQuery(query) },
+                        onRefreshCategoryStreams = { catId, catName -> activeViewModel.loadLiveStreamsForCategory(catId, catName, forceRefresh = true) },
+                        onLoadAllLiveStreams = { forceRefresh -> activeViewModel.loadAllLiveStreamsForSelectedList(forceRefresh) },
+                        onResolvePlaybackUrl = { streamId, ext -> activeViewModel.resolveLiveStreamPlaybackUrl(streamId, ext) },
+                        onToggleFullscreen = { activeViewModel.toggleFullscreen() },
+                        onOpenTrialAccess = { isTrialModalVisible = true }
                     )
 
-                    if (uiState.isPromptingPinForPlayback) {
+                    if (activeUiState.isPromptingPinForPlayback) {
                         com.lcplayer.windows.ui.ParentalPlaybackPromptDialog(
-                            onVerifyPin = { pin -> viewModel.verifyPinForProtectedPlayback(pin) },
-                            onCancel = { viewModel.cancelProtectedPlaybackPrompt() }
+                            onVerifyPin = { pin -> activeViewModel.verifyPinForProtectedPlayback(pin) },
+                            onCancel = { activeViewModel.cancelProtectedPlaybackPrompt() }
+                        )
+                    }
+
+                    if (isTrialModalVisible) {
+                        TrialAccessDialog(
+                            onDismiss = {
+                                reviewJob?.cancel()
+                                isTrialModalVisible = false
+                                trialErrorMessage = null
+                                trialPinRequired = false
+                                trialIsLoading = false
+                                pendingTrialDeviceId = ""
+                                pendingTrialKey = ""
+                            },
+                            onOpenReview = { dId, k, pin, onComplete ->
+                                runReview(dId, k, pin)
+                                onComplete()
+                            },
+                            isLoading = trialIsLoading,
+                            errorMessage = trialErrorMessage,
+                            pinRequired = trialPinRequired,
+                            onVerifyPinForReview = { pin, onComplete ->
+                                runReview(pendingTrialDeviceId, pendingTrialKey, pin)
+                                onComplete()
+                            }
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StartupLoadingScreen() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF040810), Color(0xFF0B1930), Color(0xFF040810))
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Image(
+                painter = painterResource("lc_player_logo.png"),
+                contentDescription = "Logo LC Player",
+                modifier = Modifier.width(280.dp).height(110.dp),
+                contentScale = ContentScale.Fit
+            )
+            Text(
+                text = "LC Player",
+                color = TvTextPrimary,
+                fontSize = 32.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Preparando seu conteúdo...",
+                color = TvTextSecondary,
+                fontSize = 15.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            CircularProgressIndicator(
+                modifier = Modifier.size(28.dp),
+                color = TvSecondaryBlue,
+                strokeWidth = 2.dp
+            )
         }
     }
 }
@@ -172,15 +329,17 @@ fun main() = application {
 private fun FrameWindowScope.CustomTitleBar(
     title: String,
     windowState: WindowState,
-    onCloseRequest: () -> Unit
+    onCloseRequest: () -> Unit,
+    isReviewActive: Boolean = false,
+    onEndReview: (() -> Unit)? = null
 ) {
     WindowDraggableArea {
         Surface(
-            color = Color(0xFF070C16),
+            color = if (isReviewActive) Color(0xFF1A0A0A) else Color(0xFF070C16),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(36.dp)
-                .border(BorderStroke(1.dp, TvSurfaceVariant))
+                .border(BorderStroke(1.dp, if (isReviewActive) Color(0xFFFF5252).copy(alpha = 0.5f) else TvSurfaceVariant))
         ) {
             Row(
                 modifier = Modifier
@@ -194,16 +353,33 @@ private fun FrameWindowScope.CustomTitleBar(
                     Icon(
                         imageVector = Icons.Default.Tv,
                         contentDescription = null,
-                        tint = TvSecondaryBlue,
+                        tint = if (isReviewActive) Color(0xFFFF5252) else TvSecondaryBlue,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = title,
-                        color = TvTextPrimary,
+                        color = if (isReviewActive) Color(0xFFFF5252) else TvTextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
+                    if (isReviewActive && onEndReview != null) {
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Surface(
+                            color = Color(0xFFFF5252).copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, Color(0xFFFF5252)),
+                            modifier = Modifier.clickable { onEndReview() }
+                        ) {
+                            Text(
+                                text = "Encerrar avaliação",
+                                color = Color(0xFFFF5252),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
 
                 // Botões do Controle de Janela (Minimizar, Maximizar / Restaurar, Fechar)
@@ -262,49 +438,6 @@ private fun FrameWindowScope.CustomTitleBar(
 }
 
 @Composable
-private fun StartupLoadingScreen() {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF040810), Color(0xFF0B1930), Color(0xFF040810))
-                )
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Image(
-                painter = painterResource("lc_player_logo.png"),
-                contentDescription = "Logo LC Player",
-                modifier = Modifier.width(280.dp).height(110.dp),
-                contentScale = ContentScale.Fit
-            )
-            Text(
-                text = "LC Player",
-                color = TvTextPrimary,
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "Preparando seu conte\u00FAdo...",
-                color = TvTextSecondary,
-                fontSize = 15.sp
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            CircularProgressIndicator(
-                modifier = Modifier.size(28.dp),
-                color = TvSecondaryBlue,
-                strokeWidth = 2.dp
-            )
-        }
-    }
-}
-
-@Composable
 private fun MainAppContent(
     uiState: ActivationUiState,
     viewModel: ActivationViewModel,
@@ -321,7 +454,8 @@ private fun MainAppContent(
     onRefreshCategoryStreams: (String, String) -> Unit,
     onLoadAllLiveStreams: (Boolean) -> Unit,
     onResolvePlaybackUrl: suspend (String, String) -> String?,
-    onToggleFullscreen: () -> Unit
+    onToggleFullscreen: () -> Unit,
+    onOpenTrialAccess: () -> Unit
 ) {
     // Permite entrada na navegação quando o dispositivo for ativado online (ACTIVE)
     val isDeviceActiveOnline = uiState.isOnlineConfirmed &&
@@ -450,14 +584,17 @@ private fun MainAppContent(
                 uiState = uiState,
                 onSelectList = onSelectListAndOpenHome,
                 onTogglePrimaryList = onTogglePrimaryList,
-                onRefreshLists = { viewModel.triggerRefreshWithNotice() }
+                onRefreshLists = { viewModel.triggerRefreshWithNotice() },
+                onOpenTrialAccess = onOpenTrialAccess
             )
         }
     } else {
         ActivationScreen(
             uiState = uiState,
             onCheckStatusOnline = { viewModel.triggerRefreshWithNotice() },
-            onRetryLoad = onRetryLoad
+            onRetryLoad = onRetryLoad,
+            onOpenTrialAccess = onOpenTrialAccess,
+            onFetchPairingToken = { viewModel.fetchPairingToken() }
         )
     }
 }

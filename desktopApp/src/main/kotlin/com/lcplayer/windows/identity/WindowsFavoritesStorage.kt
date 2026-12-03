@@ -40,7 +40,23 @@ class WindowsFavoritesStorage(
     private val storageDirectory: File = getDefaultStorageDirectory()
 ) {
 
+    // Modo de avaliacao criado somente pela factory interna. Nunca usa arquivos.
+    private var memoryOnly = false
+    private var memoryClosed = false
+    private var memoryItems: Map<String, FavoriteItem> = emptyMap()
+
+    internal fun closeMemorySession() {
+        synchronized(jvmProcessLock) {
+            check(memoryOnly) { "Armazenamento nao pertence a uma avaliacao" }
+            memoryClosed = true
+            memoryItems = emptyMap()
+        }
+    }
+
     companion object {
+        internal fun inMemory(storageDirectory: File = getDefaultStorageDirectory()): WindowsFavoritesStorage =
+            WindowsFavoritesStorage(storageDirectory).apply { memoryOnly = true }
+
         private const val FAVORITES_FILE_NAME = "favorites.json"
         private const val TEMP_FILE_NAME = "favorites.json.tmp"
         private const val LOCK_FILE_NAME = "favorites.json.lock"
@@ -159,6 +175,7 @@ class WindowsFavoritesStorage(
     }
 
     private fun loadExistingFavoritesInternal(): Map<String, FavoriteItem> {
+        if (memoryOnly) return memoryItems
         if (!favoritesFile.exists()) {
             return emptyMap()
         }
@@ -212,6 +229,10 @@ class WindowsFavoritesStorage(
     }
 
     private fun saveFavoritesAtomicInternal(items: Collection<FavoriteItem>) {
+        if (memoryOnly) {
+            memoryItems = items.associateBy { it.favoriteKey }
+            return
+        }
         val jsonArray = JSONArray()
         for (item in items) {
             val obj = JSONObject().apply {
@@ -246,6 +267,10 @@ class WindowsFavoritesStorage(
     }
 
     private fun <T> executeWithFileLock(action: () -> T): T {
+        if (memoryOnly) return synchronized(jvmProcessLock) {
+            check(!memoryClosed) { "Sessao de avaliacao encerrada" }
+            action()
+        }
         ensureStorageDirectoryExists()
         synchronized(jvmProcessLock) {
             return try {
@@ -270,6 +295,7 @@ class WindowsFavoritesStorage(
     }
 
     private fun ensureStorageDirectoryExists() {
+        if (memoryOnly) return
         if (!storageDirectory.exists()) {
             val created = storageDirectory.mkdirs()
             if (!created && !storageDirectory.exists()) {

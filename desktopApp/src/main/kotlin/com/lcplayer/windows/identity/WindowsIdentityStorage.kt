@@ -40,7 +40,26 @@ class WindowsIdentityStorage(
     private val storageDirectory: File = getDefaultStorageDirectory()
 ) {
 
+    // Modo de avaliacao criado somente pela factory interna. Nunca usa arquivos.
+    private var memoryOnly = false
+    private var memoryClosed = false
+    private var memoryCredentials: DeviceCredentials? = null
+
+    internal fun closeMemorySession() {
+        synchronized(jvmProcessLock) {
+            check(memoryOnly) { "Armazenamento nao pertence a uma avaliacao" }
+            memoryClosed = true
+            memoryCredentials = null
+        }
+    }
+
     companion object {
+        internal fun inMemory(initial: DeviceCredentials, storageDirectory: File = getDefaultStorageDirectory()): WindowsIdentityStorage =
+            WindowsIdentityStorage(storageDirectory).apply {
+                memoryOnly = true
+                memoryCredentials = initial.copy(protectedContentKeys = initial.protectedContentKeys.toList())
+            }
+
         private const val IDENTITY_FILE_NAME = "identity.json"
         private const val TEMP_FILE_NAME = "identity.json.tmp"
         private const val LOCK_FILE_NAME = "identity.json.lock"
@@ -211,6 +230,36 @@ class WindowsIdentityStorage(
         }
     }
 
+    fun getOrGenerateInstallId(): String {
+        if (memoryOnly) {
+            return "windows-memory-install-id"
+        }
+        ensureStorageDirectoryExists()
+        val file = File(storageDirectory, "install_id.txt")
+        return try {
+            if (file.exists()) {
+                val content = file.readText(Charsets.UTF_8).trim()
+                if (content.isNotBlank()) {
+                    content
+                } else {
+                    generateAndSave(file)
+                }
+            } else {
+                generateAndSave(file)
+            }
+        } catch (e: Exception) {
+            throw IdentityStorageException("Falha ao persistir ou ler install_id no armazenamento local", e)
+        }
+    }
+
+    private fun generateAndSave(file: File): String {
+        val id = java.util.UUID.randomUUID().toString()
+        ensureStorageDirectoryExists()
+        file.writeText(id, Charsets.UTF_8)
+        setRestrictedPermissions(file)
+        return id
+    }
+
     fun verifyParentalPin(pin: String): ParentalVerificationResult {
         if (!ParentalPinSecurity.isValidPin(pin)) {
             return ParentalVerificationResult.InvalidFormat("O PIN deve conter exatamente 4 dígitos numéricos.")
@@ -309,6 +358,7 @@ class WindowsIdentityStorage(
     }
 
     private fun getOrInitializeCredentialsInternal(): DeviceCredentials {
+        if (memoryOnly) return checkNotNull(memoryCredentials)
         return if (identityFile.exists()) {
             loadExistingCredentialsInternal()
         } else {
@@ -331,6 +381,10 @@ class WindowsIdentityStorage(
     }
 
     private fun <T> executeWithFileLock(action: () -> T): T {
+        if (memoryOnly) return synchronized(jvmProcessLock) {
+            check(!memoryClosed) { "Sessao de avaliacao encerrada" }
+            action()
+        }
         ensureStorageDirectoryExists()
         synchronized(jvmProcessLock) {
             return try {
@@ -500,6 +554,10 @@ class WindowsIdentityStorage(
     }
 
     private fun saveCredentialsAtomicInternal(credentials: DeviceCredentials) {
+        if (memoryOnly) {
+            memoryCredentials = credentials.copy(protectedContentKeys = credentials.protectedContentKeys.toList())
+            return
+        }
         val jsonObject = JSONObject().apply {
             put("device_id", credentials.deviceId)
             put("activation_key", credentials.key)
@@ -543,6 +601,7 @@ class WindowsIdentityStorage(
     }
 
     private fun ensureStorageDirectoryExists() {
+        if (memoryOnly) return
         if (!storageDirectory.exists()) {
             val created = storageDirectory.mkdirs()
             if (!created && !storageDirectory.exists()) {

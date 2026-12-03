@@ -42,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -102,6 +103,7 @@ fun DeviceListsScreen(
     onSelectList: (String) -> Unit,
     onTogglePrimaryList: (String) -> Unit,
     onRefreshLists: () -> Unit,
+    onOpenTrialAccess: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showCredentialsModal by remember { mutableStateOf(false) }
@@ -147,61 +149,70 @@ fun DeviceListsScreen(
                     .fillMaxWidth()
                     .widthIn(max = 1100.dp)
             ) {
-                // Barra de Título e Ação de Atualização
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "Minhas Listas",
-                            color = TvTextPrimary,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Selecione uma lista para continuar",
-                            color = TvTextSecondary,
-                            fontSize = 14.sp
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onRefreshLists,
-                        enabled = !uiState.isCheckingOnline,
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = TvSecondaryBlue
-                        ),
-                        modifier = Modifier.border(1.dp, TvPrimaryBlue.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (uiState.isCheckingOnline) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                color = TvSecondaryBlue,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                        Column {
                             Text(
-                                text = "Atualizando...",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                                text = "Minhas Listas",
+                                color = TvTextPrimary,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold
                             )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Atualizar Listas",
-                                tint = TvSecondaryBlue,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Atualizar",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                                text = "Selecione uma lista para continuar",
+                                color = TvTextSecondary,
+                                fontSize = 14.sp
                             )
                         }
+
+                        OutlinedButton(
+                            onClick = onRefreshLists,
+                            enabled = !uiState.isCheckingOnline,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = TvSecondaryBlue
+                            ),
+                            modifier = Modifier.border(1.dp, TvPrimaryBlue.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                        ) {
+                            if (uiState.isCheckingOnline) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = TvSecondaryBlue,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Atualizando...",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Atualizar Listas",
+                                    tint = TvSecondaryBlue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Atualizar",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TextButton(
+                        onClick = onOpenTrialAccess,
+                        colors = ButtonDefaults.textButtonColors(contentColor = TvTextSecondary)
+                    ) {
+                        Text("Acesso de avaliação", fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
                 }
 

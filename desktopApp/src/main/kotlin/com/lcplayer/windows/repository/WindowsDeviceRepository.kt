@@ -26,6 +26,8 @@ import com.lcplayer.windows.model.toSummary
 import com.lcplayer.windows.network.WindowsLcAdminApiClient
 import com.lcplayer.windows.network.WindowsLcAdminListsResponse
 import com.lcplayer.windows.network.WindowsLcAdminResponse
+import com.lcplayer.windows.network.PairingTokenResponse
+import com.lcplayer.windows.network.PairingTokenResult
 import com.lcplayer.windows.network.XtreamEpgClient
 import com.lcplayer.windows.network.XtreamLiveClient
 import com.lcplayer.windows.network.XtreamSeriesClient
@@ -88,12 +90,92 @@ open class WindowsDeviceRepository(
     private val xtreamEpgClient: XtreamEpgClient = XtreamEpgClient(),
     private val xtreamVodClient: XtreamVodClient = XtreamVodClient(),
     private val xtreamSeriesClient: XtreamSeriesClient = XtreamSeriesClient(),
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val favoritesStorage: WindowsFavoritesStorage = WindowsFavoritesStorage()
 ) {
 
     internal fun getIdentityStorageInternal(): WindowsIdentityStorage = identityStorage
 
-    private val favoritesStorage: WindowsFavoritesStorage = WindowsFavoritesStorage()
+    private val reviewLock = Any()
+    private var reviewAuthenticator: WindowsReviewAuthenticator? = null
+    @Volatile private var reviewClosed = false
+
+    internal fun isReviewRepository(): Boolean = synchronized(reviewLock) { reviewAuthenticator != null }
+
+    /** Abre outro repositorio; nunca troca a identidade do repositorio normal. */
+    internal suspend fun openReviewRepository(
+        deviceId: String,
+        key: String,
+        parentalPin: String? = null,
+        authenticator: WindowsReviewAuthenticator = WindowsReviewAuthenticator(apiClient, ioDispatcher)
+    ): WindowsReviewRepositoryResult = withContext(ioDispatcher) {
+        if (isReviewRepository()) return@withContext WindowsReviewRepositoryResult.Rejected("Encerre a avaliacao atual primeiro.")
+        val id = deviceId.trim()
+        val secret = key.trim()
+        if (id.isBlank() || secret.isBlank()) return@withContext WindowsReviewRepositoryResult.Rejected("Informe Device ID e KEY.")
+        var local = identityStorage.getOrInitializeCredentials()
+        if (local.parentalControlEnabled || local.parentalPinHash != null || local.parentalPinSalt != null) {
+            if (parentalPin.isNullOrBlank()) return@withContext WindowsReviewRepositoryResult.PinRequired
+            when (val verified = identityStorage.verifyParentalPin(parentalPin)) {
+                is ParentalVerificationResult.Success -> local = verified.updatedCredentials
+                else -> return@withContext WindowsReviewRepositoryResult.Rejected("PIN parental invalido ou bloqueado.")
+            }
+        }
+        when (val result = authenticator.authenticate(id, secret)) {
+            is WindowsReviewAccessResult.Rejected -> WindowsReviewRepositoryResult.Rejected(result.displayMessage)
+            is WindowsReviewAccessResult.Granted -> result.session.use { authorized ->
+                // Preserva as regras parentais do aparelho, mas nao a lista principal ou os dados pessoais.
+                val reviewIdentity = WindowsIdentityStorage.inMemory(local.copy(
+                    deviceId = id, key = secret, status = ActivationStatus.ACTIVE,
+                    lastCheckedAt = System.currentTimeMillis(), primaryListId = null
+                ))
+                val isolated = WindowsDeviceRepository(
+                    identityStorage = reviewIdentity, apiClient = apiClient,
+                    progressStorage = WindowsContentProgressStorage.inMemory(),
+                    ioDispatcher = ioDispatcher, favoritesStorage = WindowsFavoritesStorage.inMemory()
+                )
+                synchronized(isolated.reviewLock) {
+                    isolated.reviewAuthenticator = authenticator
+                    isolated.inMemoryLists = authorized.listSummaries().mapNotNull { authorized.authorizedList(it.id) }
+                }
+                WindowsReviewRepositoryResult.Granted(isolated)
+            }
+        }
+    }
+
+    internal fun closeReviewRepository() = synchronized(reviewLock) {
+        check(reviewAuthenticator != null) { "Repositorio normal nao pode ser encerrado como avaliacao" }
+        if (!reviewClosed) {
+            reviewClosed = true
+            inMemoryLists = emptyList()
+            identityStorage.closeMemorySession()
+            favoritesStorage.closeMemorySession()
+            progressStorage.closeMemorySession()
+        }
+    }
+
+    private suspend fun refreshReviewRepository(authenticator: WindowsReviewAuthenticator): DeviceCheckResult {
+        val credentials = synchronized(reviewLock) {
+            if (reviewClosed) null else identityStorage.getOrInitializeCredentials()
+        } ?: return DeviceCheckResult.Error(null, "Avaliacao encerrada")
+        val result = authenticator.authenticate(credentials.deviceId, credentials.key)
+        return synchronized(reviewLock) {
+            when (result) {
+                is WindowsReviewAccessResult.Granted -> result.session.use { authorized ->
+                    if (reviewClosed) return@synchronized DeviceCheckResult.Error(null, "Avaliacao encerrada")
+                    inMemoryLists = authorized.listSummaries().mapNotNull { authorized.authorizedList(it.id) }
+                    identityStorage.updateStatus(ActivationStatus.ACTIVE)
+                    DeviceCheckResult.Success(ActivationStatus.ACTIVE, "Listas de avaliacao atualizadas", getListSummaries())
+                }
+                is WindowsReviewAccessResult.Rejected -> {
+                    if (reviewClosed) return@synchronized DeviceCheckResult.Error(null, "Avaliacao encerrada")
+                    inMemoryLists = emptyList()
+                    identityStorage.updateStatus(ActivationStatus.WAITING_ACTIVATION)
+                    DeviceCheckResult.Error(null, result.displayMessage)
+                }
+            }
+        }
+    }
 
     suspend fun addFavorite(listId: String, contentType: FavoriteContentType, contentId: String): FavoriteItem = withContext(ioDispatcher) {
         favoritesStorage.addFavorite(listId, contentType, contentId)
@@ -123,6 +205,13 @@ open class WindowsDeviceRepository(
         identityStorage.getOrInitializeCredentials()
     }
 
+    suspend fun requestPairingToken(): PairingTokenResponse = withContext(ioDispatcher) {
+        if (isReviewRepository()) return@withContext PairingTokenResponse.Error(null, "Avaliação não permite pareamento")
+        val creds = identityStorage.getOrInitializeCredentials()
+        val installId = identityStorage.getOrGenerateInstallId()
+        apiClient.requestPairingToken(creds.deviceId, creds.key, installId)
+    }
+
     /**
      * Executa a verificação coordenada completa no LC Admin:
      * 1. Consulta /api/public/device-status enviando device_id e key no formato JSON.
@@ -130,6 +219,8 @@ open class WindowsDeviceRepository(
      * 3. Atualiza os status locais no disco e o cache seguro em memória.
      */
     open suspend fun checkDeviceStatusAndListsOnline(): DeviceCheckResult = withContext(ioDispatcher) {
+        val review = synchronized(reviewLock) { reviewAuthenticator }
+        if (review != null) return@withContext refreshReviewRepository(review)
         val creds = identityStorage.getOrInitializeCredentials()
 
         val statusResponse = apiClient.checkDeviceStatus(creds.deviceId, creds.key)

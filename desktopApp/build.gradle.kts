@@ -16,6 +16,7 @@ dependencies {
   implementation(compose.materialIconsExtended)
   implementation("org.json:json:20240303")
   implementation("com.squareup.okhttp3:okhttp:4.12.0")
+  implementation("com.google.zxing:core:3.5.3")
   implementation("uk.co.caprica:vlcj:4.12.1")
   implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.1")
 
@@ -32,6 +33,10 @@ compose.desktop {
   application {
     mainClass = "com.lcplayer.windows.MainKt"
     javaHome = System.getenv("JAVA_HOME")
+    val supabaseKey = project.findProperty("SUPABASE_PUBLISHABLE_KEY")?.toString()
+        ?: System.getenv("SUPABASE_PUBLISHABLE_KEY")
+        ?: ""
+    jvmArgs("-Dsupabase.publishable.key=$supabaseKey")
 
     nativeDistributions {
       targetFormats(

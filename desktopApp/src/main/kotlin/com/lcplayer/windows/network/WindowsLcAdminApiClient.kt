@@ -29,6 +29,7 @@ class WindowsLcAdminApiClient(
 
     companion object {
         const val DEFAULT_BASE_URL = "https://api.lcstreaming.com.br"
+        const val PAIRING_BASE_URL = "https://painel.lcstreaming.com.br"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         private fun createDefaultOkHttpClient(): OkHttpClient {
@@ -39,10 +40,28 @@ class WindowsLcAdminApiClient(
                 .retryOnConnectionFailure(true)
                 .build()
         }
+
+        private fun getSupabaseKey(): String? {
+            val key = System.getenv("SUPABASE_PUBLISHABLE_KEY")
+                ?: System.getProperty("supabase.publishable.key")
+            return key?.trim()?.takeIf { it.isNotBlank() }
+        }
     }
+
+    private val pairingClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
 
     private val statusEndpointUrl = "${baseUrl.trimEnd('/')}/api/public/device-status"
     private val listsEndpointUrl = "${baseUrl.trimEnd('/')}/api/public/device-lists"
+    private val pairingEndpointUrl = if (baseUrl != DEFAULT_BASE_URL) {
+        "${baseUrl.trimEnd('/')}/api/public/pairing-token"
+    } else {
+        "$PAIRING_BASE_URL/api/public/pairing-token"
+    }
 
     /**
      * Efetua a requisição POST para consultar o status atual do dispositivo.
@@ -356,4 +375,88 @@ class WindowsLcAdminApiClient(
             displayMessage = displayMsg
         )
     }
+
+    fun requestPairingToken(deviceId: String, key: String, installId: String): PairingTokenResponse {
+        val apiKey = getSupabaseKey()
+            ?: return PairingTokenResponse.Error(null, "Chave pública do Supabase (SUPABASE_PUBLISHABLE_KEY) não configurada.")
+
+        val payload = JSONObject().apply {
+            put("device_id", deviceId)
+            put("key", key)
+            put("platform", "windows")
+            put("install_id", installId)
+            put("request_id", java.util.UUID.randomUUID().toString())
+        }.toString()
+
+        val request = Request.Builder()
+            .url(pairingEndpointUrl)
+            .addHeader("Content-Type", "application/json")
+            .addHeader("apikey", apiKey)
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        return try {
+            pairingClient.newCall(request).execute().use { response ->
+                val httpCode = response.code
+                val bodyString = response.body?.string().orEmpty()
+                if (httpCode == 200) {
+                    val json = JSONObject(bodyString)
+                    val status = json.optString("status")
+                    if (status != "ok") {
+                        return@use PairingTokenResponse.Error(200, "Status de pareamento inválido: $status")
+                    }
+                    val url = json.optString("pairing_url")
+                    if (!url.startsWith("https://painel.lcstreaming.com.br/parear#t=")) {
+                        return@use PairingTokenResponse.Error(200, "URL de pareamento inválida")
+                    }
+                    val code = json.optString("code")
+                    if (code.length != 6) {
+                        return@use PairingTokenResponse.Error(200, "Código de pareamento inválido (esperado 6 caracteres)")
+                    }
+                    val expiresAtStr = json.optString("expires_at")
+                    val expiresAtMillis = parseExpiresAt(expiresAtStr)
+                    if (expiresAtMillis <= System.currentTimeMillis()) {
+                        return@use PairingTokenResponse.Error(200, "Token de pareamento expirado ou data inválida")
+                    }
+
+                    PairingTokenResponse.Success(PairingTokenResult(url, code, expiresAtMillis))
+                } else {
+                    val errorMsg = try {
+                        val errJson = JSONObject(bodyString)
+                        errJson.optString("error").takeIf { it.isNotBlank() }
+                    } catch (_: Exception) {
+                        null
+                    }
+                    val displayMsg = errorMsg ?: "Erro ao gerar QR Code (HTTP $httpCode)"
+                    PairingTokenResponse.Error(httpCode, displayMsg)
+                }
+            }
+        } catch (_: Exception) {
+            PairingTokenResponse.Error(null, "Erro de conexão ao gerar QR Code")
+        }
+    }
+
+    private fun parseExpiresAt(expiresAtStr: String?): Long {
+        if (expiresAtStr.isNullOrBlank()) return 0L
+        return try {
+            java.time.Instant.parse(expiresAtStr).toEpochMilli()
+        } catch (_: Exception) {
+            try {
+                java.time.OffsetDateTime.parse(expiresAtStr).toInstant().toEpochMilli()
+            } catch (_: Exception) {
+                0L
+            }
+        }
+    }
+}
+
+data class PairingTokenResult(
+    val pairingUrl: String,
+    val code: String,
+    val expiresAtMillis: Long
+)
+
+sealed class PairingTokenResponse {
+    data class Success(val result: PairingTokenResult) : PairingTokenResponse()
+    data class Error(val httpCode: Int?, val displayMessage: String) : PairingTokenResponse()
 }

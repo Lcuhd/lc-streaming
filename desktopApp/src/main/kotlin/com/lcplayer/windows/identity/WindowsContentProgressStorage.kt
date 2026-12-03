@@ -40,7 +40,23 @@ class WindowsContentProgressStorage(
     private val storageDirectory: File = getDefaultStorageDirectory()
 ) {
 
+    // Modo de avaliacao criado somente pela factory interna. Nunca usa arquivos.
+    private var memoryOnly = false
+    private var memoryClosed = false
+    private var memoryItems: Map<String, ContentProgressItem> = emptyMap()
+
+    internal fun closeMemorySession() {
+        synchronized(jvmProcessLock) {
+            check(memoryOnly) { "Armazenamento nao pertence a uma avaliacao" }
+            memoryClosed = true
+            memoryItems = emptyMap()
+        }
+    }
+
     companion object {
+        internal fun inMemory(storageDirectory: File = getDefaultStorageDirectory()): WindowsContentProgressStorage =
+            WindowsContentProgressStorage(storageDirectory).apply { memoryOnly = true }
+
         private const val PROGRESS_FILE_NAME = "content_progress.json"
         private const val TEMP_FILE_NAME = "content_progress.json.tmp"
         private const val LOCK_FILE_NAME = "content_progress.json.lock"
@@ -247,6 +263,7 @@ class WindowsContentProgressStorage(
     }
 
     private fun loadExistingProgressInternal(): Map<String, ContentProgressItem> {
+        if (memoryOnly) return memoryItems
         if (!progressFile.exists()) {
             return emptyMap()
         }
@@ -389,6 +406,10 @@ class WindowsContentProgressStorage(
     }
 
     private fun saveProgressAtomicInternal(items: List<ContentProgressItem>) {
+        if (memoryOnly) {
+            memoryItems = items.associateBy { it.progressKey }
+            return
+        }
         val jsonArray = org.json.JSONArray()
         for (item in items) {
             val obj = JSONObject().apply {
@@ -432,6 +453,7 @@ class WindowsContentProgressStorage(
     }
 
     private fun ensureStorageDirectoryExists() {
+        if (memoryOnly) return
         if (!storageDirectory.exists()) {
             val created = storageDirectory.mkdirs()
             if (!created && !storageDirectory.exists()) {
@@ -481,6 +503,10 @@ class WindowsContentProgressStorage(
     }
 
     private fun <T> executeWithFileLock(block: () -> T): T {
+        if (memoryOnly) return synchronized(jvmProcessLock) {
+            check(!memoryClosed) { "Sessao de avaliacao encerrada" }
+            block()
+        }
         synchronized(jvmProcessLock) {
             return RandomAccessFile(lockFile, "rw").use { raf ->
                 raf.channel.lock().use {
