@@ -1,8 +1,11 @@
 package com.lcplayer.windows.player
 
 import com.lcplayer.windows.model.ContentProgressItem
+import com.lcplayer.windows.model.EpisodeItem
 import com.lcplayer.windows.model.PlaybackSessionIdentity
 import com.lcplayer.windows.model.ProgressContentType
+import com.lcplayer.windows.model.SeasonItem
+import com.lcplayer.windows.model.SeriesDetails
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -53,6 +56,48 @@ class VodResumeControllerTest {
         val targetStreamId = session.episodeId?.takeIf { it.isNotBlank() } ?: session.contentId
         assertEquals("movie501", targetStreamId)
         assertEquals("movie501", session.contentId)
+    }
+
+    @Test
+    fun testSeriesNextEpisodeOrderingAcrossSeasons() {
+        val season1Eps = listOf(
+            EpisodeItem("ep1", 1, 1, "Ep 1"),
+            EpisodeItem("ep2", 2, 1, "Ep 2")
+        )
+        val season2Eps = listOf(
+            EpisodeItem("ep3", 1, 2, "Ep 3")
+        )
+        val seasons = listOf(
+            SeasonItem(1, "Temporada 1", 2),
+            SeasonItem(2, "Temporada 2", 1)
+        )
+        val details = SeriesDetails(
+            seriesId = "series1",
+            title = "Série Teste",
+            seasons = seasons,
+            episodesBySeason = mapOf(1 to season1Eps, 2 to season2Eps)
+        )
+
+        val allEpisodes = mutableListOf<EpisodeItem>()
+        val sortedSeasons = details.seasons.sortedBy { it.seasonNumber }
+        for (season in sortedSeasons) {
+            val eps = details.episodesBySeason[season.seasonNumber]?.sortedBy { it.episodeNum } ?: emptyList()
+            allEpisodes.addAll(eps)
+        }
+
+        assertEquals(3, allEpisodes.size)
+        assertEquals("ep1", allEpisodes[0].id)
+        assertEquals("ep2", allEpisodes[1].id)
+        assertEquals("ep3", allEpisodes[2].id)
+
+        val idx1 = allEpisodes.indexOfFirst { it.id == "ep1" }
+        assertEquals("ep2", allEpisodes[idx1 + 1].id)
+
+        val idx2 = allEpisodes.indexOfFirst { it.id == "ep2" }
+        assertEquals("ep3", allEpisodes[idx2 + 1].id)
+
+        val idx3 = allEpisodes.indexOfFirst { it.id == "ep3" }
+        assertTrue(idx3 == allEpisodes.size - 1)
     }
 
     @Test

@@ -179,7 +179,7 @@ private fun SettingsSidebarButton(
     onClick: () -> Unit
 ) {
     Surface(
-        color = if (isSelected) TvSecondaryBlue.copy(alpha = 0.2f) else Color.Transparent,
+        color = if (isSelected) TvSecondaryBlue.copy(alpha = 0.2f) else TvCardBackground,
         shape = RoundedCornerShape(8.dp),
         border = if (isSelected) BorderStroke(1.dp, TvSecondaryBlue) else null,
         modifier = Modifier
