@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,6 +35,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MovieFilter
@@ -73,6 +76,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lcplayer.windows.model.ContentProgressItem
+import com.lcplayer.windows.model.FavoriteContentType
+import com.lcplayer.windows.model.FavoriteItem
 import com.lcplayer.windows.model.PlaybackSessionIdentity
 import com.lcplayer.windows.model.ProgressContentType
 import com.lcplayer.windows.model.VodDetails
@@ -164,6 +169,7 @@ fun VodMoviesScreen(
     onReturnToLists: () -> Unit,
     onSaveSessionProgress: ((session: PlaybackSessionIdentity, positionMs: Long, durationMs: Long, forceCompleted: Boolean, updatedAt: Long) -> Unit)? = null,
     onLoadSessionProgress: (suspend (session: PlaybackSessionIdentity) -> ContentProgressItem?)? = null,
+    onToggleFavorite: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showCredentialsModal by remember { mutableStateOf(false) }
@@ -173,15 +179,18 @@ fun VodMoviesScreen(
     val activeListSummary = uiState.listSummaries.firstOrNull { it.id == uiState.selectedListId }
     val selectedCategoryObj = uiState.filteredVodCategories.firstOrNull { it.id == uiState.selectedVodCategoryId }
     val currentCatId = selectedCategoryObj?.id
+    val virtualFavoritesCatId = "__VIRTUAL_FAVORITES__"
 
-    val hasMoviesInMap = currentCatId != null && uiState.filteredVodStreamsMap.containsKey(currentCatId)
-    val isCategoryLoading = currentCatId != null && uiState.loadingVodCategoryIds.contains(currentCatId)
-    val hasCategoryError = currentCatId != null && uiState.vodStreamsErrorMap.containsKey(currentCatId)
+    val hasMoviesInMap = currentCatId != null && (currentCatId == virtualFavoritesCatId || uiState.filteredVodStreamsMap.containsKey(currentCatId))
+    val isCategoryLoading = currentCatId != null && currentCatId != virtualFavoritesCatId && uiState.loadingVodCategoryIds.contains(currentCatId)
+    val hasCategoryError = currentCatId != null && currentCatId != virtualFavoritesCatId && uiState.vodStreamsErrorMap.containsKey(currentCatId)
 
     // Carregamento automático de filmes por categoria selecionada
     LaunchedEffect(currentCatId, hasMoviesInMap, isCategoryLoading, hasCategoryError) {
-        if (currentCatId != null && !hasMoviesInMap && !isCategoryLoading && !hasCategoryError) {
+        if (currentCatId != null && currentCatId != virtualFavoritesCatId && !hasMoviesInMap && !isCategoryLoading && !hasCategoryError) {
             onSelectCategory(currentCatId)
+        } else if (currentCatId == virtualFavoritesCatId && !uiState.hasLoadedAllVodStreams && !uiState.isLoadingAllVodStreams) {
+            onSelectCategory(virtualFavoritesCatId)
         }
     }
 
@@ -211,6 +220,24 @@ fun VodMoviesScreen(
             uiState.filteredAllVodStreams
         } else {
             uiState.filteredVodStreamsMap.values.flatten().distinctBy { it.streamId }
+        }
+    } else if (uiState.selectedVodCategoryId == virtualFavoritesCatId) {
+        val favoriteIds = uiState.favoritesList
+            .filter { it.contentType == FavoriteContentType.VOD && it.listId == uiState.selectedListId }
+            .map { it.contentId }
+            .toSet()
+        val allAvailable = if (uiState.hasLoadedAllVodStreams) {
+            uiState.filteredAllVodStreams
+        } else {
+            uiState.filteredVodStreamsMap.values.flatten().distinctBy { it.streamId }
+        }
+        val favoriteMovies = allAvailable.filter { it.streamId in favoriteIds }
+        if (!uiState.parentalControlEnabled || uiState.isContentUnlocked) {
+            favoriteMovies
+        } else {
+            favoriteMovies.filter { movie ->
+                !uiState.isProtected("vod", movie.categoryId, movie.streamId)
+            }
         }
     } else {
         uiState.selectedVodCategoryId?.let { catId ->
@@ -371,6 +398,11 @@ fun VodMoviesScreen(
                         }
 
                         if (uiState.isViewingVodDetails && currentSelectedMovieObj != null) {
+                            val isFav = uiState.favoritesList.any {
+                                it.contentType == FavoriteContentType.VOD &&
+                                it.listId == uiState.selectedListId &&
+                                it.contentId == currentSelectedMovieObj.streamId
+                            }
                             // MODO TELA PRÓPRIA DE DETALHES DO FILME (Etapa 9.2)
                             VodMovieDetailsFullView(
                                 movie = currentSelectedMovieObj,
@@ -379,6 +411,8 @@ fun VodMoviesScreen(
                                 isLoadingDetails = uiState.isLoadingVodDetails,
                                 errorMessage = uiState.vodDetailsErrorMessage,
                                 isPlayingMovie = uiState.isPlayingVodMovie,
+                                isFav = isFav,
+                                onToggleFavorite = { onToggleFavorite(currentSelectedMovieObj.streamId) },
                                 onBackToCatalog = onCloseDetailsAndReturnToCatalog,
                                 onPlayClick = onStartPlayingMovie,
                                 modifier = Modifier
@@ -472,11 +506,14 @@ fun VodMoviesScreen(
                                         errorMessage = if (isGlobalSearchActive) uiState.allVodStreamsErrorMessage else selectedCategoryObj?.let { uiState.vodStreamsErrorMap[it.id] },
                                         isGlobalSearchActive = isGlobalSearchActive,
                                         selectedStreamId = uiState.selectedVodStreamId,
+                                        favoritesList = uiState.favoritesList,
+                                        listId = uiState.selectedListId.orEmpty(),
+                                        onToggleFavorite = onToggleFavorite,
                                         onSelectMovie = { streamId ->
                                             onSelectMovieAndShowDetails(streamId)
                                         },
                                         onRetryVod = {
-                                            if (isGlobalSearchActive) {
+                                            if (isGlobalSearchActive || selectedCategoryObj?.id == "__VIRTUAL_FAVORITES__") {
                                                 onLoadAllVodStreams(true)
                                             } else {
                                                 selectedCategoryObj?.let { cat ->
@@ -705,6 +742,9 @@ private fun VodCatalogGridPanel(
     errorMessage: String?,
     isGlobalSearchActive: Boolean,
     selectedStreamId: String?,
+    favoritesList: List<FavoriteItem> = emptyList(),
+    listId: String = "",
+    onToggleFavorite: (String) -> Unit = {},
     onSelectMovie: (String) -> Unit,
     onRetryVod: () -> Unit,
     modifier: Modifier = Modifier
@@ -810,7 +850,7 @@ private fun VodCatalogGridPanel(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "Nenhum filme encontrado",
+                            text = if (selectedCategory?.id == "__VIRTUAL_FAVORITES__") "Nenhum filme favoritado nesta lista" else "Nenhum filme encontrado",
                             color = TvTextPrimary,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
@@ -827,9 +867,16 @@ private fun VodCatalogGridPanel(
                     ) {
                         items(filteredMovies, key = { it.streamId }) { movie ->
                             val isSelected = movie.streamId == selectedStreamId
+                            val isFav = favoritesList.any {
+                                it.contentType == FavoriteContentType.VOD &&
+                                it.listId == listId &&
+                                it.contentId == movie.streamId
+                            }
                             VodMovieCard(
                                 movie = movie,
                                 isSelected = isSelected,
+                                isFav = isFav,
+                                onToggleFavorite = { onToggleFavorite(movie.streamId) },
                                 onClick = { onSelectMovie(movie.streamId) }
                             )
                         }
@@ -847,6 +894,8 @@ private fun VodCatalogGridPanel(
 private fun VodMovieCard(
     movie: VodMovie,
     isSelected: Boolean,
+    isFav: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -891,6 +940,25 @@ private fun VodMovieCard(
                             modifier = Modifier.size(32.dp)
                         )
                     }
+                }
+
+                // Botão de Favorito no Canto Superior Esquerdo
+                Surface(
+                    color = Color.Black.copy(alpha = 0.7f),
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp)
+                        .clickable { onToggleFavorite() }
+                ) {
+                    Icon(
+                        imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = if (isFav) "Remover dos Favoritos" else "Adicionar aos Favoritos",
+                        tint = if (isFav) Color(0xFFFF4D4D) else Color.White,
+                        modifier = Modifier
+                            .padding(6.dp)
+                            .size(16.dp)
+                    )
                 }
 
                 // Selo de Avaliação
@@ -963,6 +1031,8 @@ private fun VodMovieDetailsFullView(
     isLoadingDetails: Boolean,
     errorMessage: String?,
     isPlayingMovie: Boolean = false,
+    isFav: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
     onBackToCatalog: () -> Unit,
     onPlayClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -1177,48 +1247,77 @@ private fun VodMovieDetailsFullView(
                         }
                     }
 
-                    // Botão Destaque Azul "Assistir Filme" com Gestão de Estados e Prevenção de Cliques Duplicados
+                    // Botão Destaque Azul "Assistir Filme" e Botão Favorito
                     val isButtonEnabled = !isLoadingDetails && !isPlayingMovie
 
-                    OutlinedButton(
-                        onClick = {
-                            if (isButtonEnabled) {
-                                onPlayClick()
-                            }
-                        },
-                        enabled = isButtonEnabled,
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (isButtonEnabled) TvSecondaryBlue else TvSurfaceVariant,
-                            contentColor = if (isButtonEnabled) Color.White else TvTextMuted,
-                            disabledContainerColor = TvSurfaceVariant,
-                            disabledContentColor = TvTextMuted
-                        ),
-                        border = BorderStroke(1.dp, if (isButtonEnabled) TvFocusBorder else TvSurfaceVariant),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(44.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (isLoadingDetails) {
-                            CircularProgressIndicator(
-                                color = TvTextMuted,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Carregando...",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        } else {
+                        OutlinedButton(
+                            onClick = {
+                                if (isButtonEnabled) {
+                                    onPlayClick()
+                                }
+                            },
+                            enabled = isButtonEnabled,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (isButtonEnabled) TvSecondaryBlue else TvSurfaceVariant,
+                                contentColor = if (isButtonEnabled) Color.White else TvTextMuted,
+                                disabledContainerColor = TvSurfaceVariant,
+                                disabledContentColor = TvTextMuted
+                            ),
+                            border = BorderStroke(1.dp, if (isButtonEnabled) TvFocusBorder else TvSurfaceVariant),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(44.dp)
+                        ) {
+                            if (isLoadingDetails) {
+                                CircularProgressIndicator(
+                                    color = TvTextMuted,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Carregando...",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Assistir Filme",
+                                    tint = if (isButtonEnabled) Color.White else TvTextMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Assistir Filme",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onToggleFavorite,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = TvSurfaceVariant,
+                                contentColor = if (isFav) Color(0xFFFF4D4D) else TvTextPrimary
+                            ),
+                            border = BorderStroke(1.dp, if (isFav) Color(0xFFFF4D4D) else TvSurfaceVariant),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(44.dp)
+                        ) {
                             Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "Assistir Filme",
-                                tint = if (isButtonEnabled) Color.White else TvTextMuted,
+                                imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = if (isFav) "Remover dos Favoritos" else "Adicionar aos Favoritos",
+                                tint = if (isFav) Color(0xFFFF4D4D) else TvTextPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Assistir Filme",
+                                text = if (isFav) "Favoritado" else "Favorito",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )

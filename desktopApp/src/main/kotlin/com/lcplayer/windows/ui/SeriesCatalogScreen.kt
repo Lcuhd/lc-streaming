@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -35,6 +36,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -49,6 +52,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import com.lcplayer.windows.model.ContentProgressItem
+import com.lcplayer.windows.model.FavoriteContentType
+import com.lcplayer.windows.model.FavoriteItem
 import com.lcplayer.windows.model.PlaybackSessionIdentity
 import com.lcplayer.windows.model.ProgressContentType
 import androidx.compose.material3.OutlinedTextField
@@ -170,6 +175,7 @@ fun SeriesCatalogScreen(
     onSaveSessionProgress: ((session: PlaybackSessionIdentity, positionMs: Long, durationMs: Long, forceCompleted: Boolean, updatedAt: Long) -> Unit)? = null,
     onLoadSessionProgress: (suspend (session: PlaybackSessionIdentity) -> ContentProgressItem?)? = null,
     onPlayNextSeriesEpisode: ((seriesId: String, currentEpisodeId: String) -> Unit)? = null,
+    onToggleFavorite: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showCredentialsModal by remember { mutableStateOf(false) }
@@ -179,15 +185,18 @@ fun SeriesCatalogScreen(
     val activeListSummary = uiState.listSummaries.firstOrNull { it.id == uiState.selectedListId }
     val selectedCategoryObj = uiState.filteredSeriesCategories.firstOrNull { it.id == uiState.selectedSeriesCategoryId }
     val currentCatId = selectedCategoryObj?.id
+    val virtualFavoritesCatId = "__VIRTUAL_FAVORITES__"
 
-    val hasSeriesInMap = currentCatId != null && uiState.filteredSeriesStreamsMap.containsKey(currentCatId)
-    val isCategoryLoading = currentCatId != null && uiState.loadingSeriesCategoryIds.contains(currentCatId)
-    val hasCategoryError = currentCatId != null && uiState.seriesStreamsErrorMap.containsKey(currentCatId)
+    val hasSeriesInMap = currentCatId != null && (currentCatId == virtualFavoritesCatId || uiState.filteredSeriesStreamsMap.containsKey(currentCatId))
+    val isCategoryLoading = currentCatId != null && currentCatId != virtualFavoritesCatId && uiState.loadingSeriesCategoryIds.contains(currentCatId)
+    val hasCategoryError = currentCatId != null && currentCatId != virtualFavoritesCatId && uiState.seriesStreamsErrorMap.containsKey(currentCatId)
 
     // Carregamento automático de séries por categoria selecionada
     LaunchedEffect(currentCatId, hasSeriesInMap, isCategoryLoading, hasCategoryError) {
-        if (currentCatId != null && !hasSeriesInMap && !isCategoryLoading && !hasCategoryError) {
+        if (currentCatId != null && currentCatId != virtualFavoritesCatId && !hasSeriesInMap && !isCategoryLoading && !hasCategoryError) {
             onSelectCategory(currentCatId)
+        } else if (currentCatId == virtualFavoritesCatId && !uiState.hasLoadedAllSeriesStreams && !uiState.isLoadingAllSeriesStreams) {
+            onSelectCategory(virtualFavoritesCatId)
         }
     }
 
@@ -219,6 +228,24 @@ fun SeriesCatalogScreen(
             uiState.filteredAllSeriesStreams
         } else {
             uiState.filteredSeriesStreamsMap.values.flatten().distinctBy { it.seriesId }
+        }
+    } else if (uiState.selectedSeriesCategoryId == virtualFavoritesCatId) {
+        val favoriteIds = uiState.favoritesList
+            .filter { it.contentType == FavoriteContentType.SERIES && it.listId == uiState.selectedListId }
+            .map { it.contentId }
+            .toSet()
+        val allAvailable = if (uiState.hasLoadedAllSeriesStreams) {
+            uiState.filteredAllSeriesStreams
+        } else {
+            uiState.filteredSeriesStreamsMap.values.flatten().distinctBy { it.seriesId }
+        }
+        val favoriteSeries = allAvailable.filter { it.seriesId in favoriteIds }
+        if (!uiState.parentalControlEnabled || uiState.isContentUnlocked) {
+            favoriteSeries
+        } else {
+            favoriteSeries.filter { series ->
+                !uiState.isProtected("series", series.categoryId, series.seriesId)
+            }
         }
     } else {
         uiState.selectedSeriesCategoryId?.let { catId ->
@@ -409,6 +436,11 @@ fun SeriesCatalogScreen(
                         }
 
                         if (uiState.isViewingSeriesDetails && currentSelectedSeriesObj != null) {
+                            val isFav = uiState.favoritesList.any {
+                                it.contentType == FavoriteContentType.SERIES &&
+                                it.listId == uiState.selectedListId &&
+                                it.contentId == currentSelectedSeriesObj.seriesId
+                            }
                             // MODO TELA PRÓPRIA DE DETALHES DA SÉRIE (Etapa 10.2)
                             val activeSeasonNum = uiState.selectedSeriesId?.let { sId ->
                                 uiState.selectedSeasonNumMap[sId]
@@ -423,6 +455,8 @@ fun SeriesCatalogScreen(
                                 isLoadingDetails = uiState.isLoadingSeriesDetails,
                                 errorMessage = uiState.seriesDetailsErrorMessage,
                                 isPlayingEpisode = uiState.isPlayingSeriesEpisode,
+                                isFav = isFav,
+                                onToggleFavorite = { onToggleFavorite(currentSelectedSeriesObj.seriesId) },
                                 onBackToCatalog = onCloseDetailsAndReturnToCatalog,
                                 onSelectSeason = { seasonNum ->
                                     uiState.selectedSeriesId?.let { sId ->
@@ -524,11 +558,14 @@ fun SeriesCatalogScreen(
                                         errorMessage = if (isGlobalSearchActive) uiState.allSeriesStreamsErrorMessage else selectedCategoryObj?.let { uiState.seriesStreamsErrorMap[it.id] },
                                         isGlobalSearchActive = isGlobalSearchActive,
                                         selectedSeriesId = uiState.selectedSeriesId,
+                                        favoritesList = uiState.favoritesList,
+                                        listId = uiState.selectedListId.orEmpty(),
+                                        onToggleFavorite = onToggleFavorite,
                                         onSelectSeries = { seriesId ->
                                             onSelectSeriesAndShowDetails(seriesId)
                                         },
                                         onRetrySeries = {
-                                            if (isGlobalSearchActive) {
+                                            if (isGlobalSearchActive || selectedCategoryObj?.id == "__VIRTUAL_FAVORITES__") {
                                                 onLoadAllSeries(true)
                                             } else {
                                                 selectedCategoryObj?.let { cat ->
@@ -757,6 +794,9 @@ private fun SeriesCatalogGridPanel(
     errorMessage: String?,
     isGlobalSearchActive: Boolean,
     selectedSeriesId: String?,
+    favoritesList: List<FavoriteItem> = emptyList(),
+    listId: String = "",
+    onToggleFavorite: (String) -> Unit = {},
     onSelectSeries: (String) -> Unit,
     onRetrySeries: () -> Unit,
     modifier: Modifier = Modifier
@@ -862,7 +902,7 @@ private fun SeriesCatalogGridPanel(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "Nenhuma série encontrada",
+                            text = if (selectedCategory?.id == "__VIRTUAL_FAVORITES__") "Nenhuma série favoritada nesta lista" else "Nenhuma série encontrada",
                             color = TvTextPrimary,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
@@ -879,9 +919,16 @@ private fun SeriesCatalogGridPanel(
                     ) {
                         items(filteredSeriesList, key = { it.seriesId }) { seriesItem ->
                             val isSelected = seriesItem.seriesId == selectedSeriesId
+                            val isFav = favoritesList.any {
+                                it.contentType == FavoriteContentType.SERIES &&
+                                it.listId == listId &&
+                                it.contentId == seriesItem.seriesId
+                            }
                             SeriesCard(
                                 series = seriesItem,
                                 isSelected = isSelected,
+                                isFav = isFav,
+                                onToggleFavorite = { onToggleFavorite(seriesItem.seriesId) },
                                 onClick = { onSelectSeries(seriesItem.seriesId) }
                             )
                         }
@@ -899,6 +946,8 @@ private fun SeriesCatalogGridPanel(
 private fun SeriesCard(
     series: SeriesItem,
     isSelected: Boolean,
+    isFav: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -943,6 +992,25 @@ private fun SeriesCard(
                             modifier = Modifier.size(32.dp)
                         )
                     }
+                }
+
+                // Botão de Favorito no Canto Superior Esquerdo
+                Surface(
+                    color = Color.Black.copy(alpha = 0.7f),
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp)
+                        .clickable { onToggleFavorite() }
+                ) {
+                    Icon(
+                        imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = if (isFav) "Remover dos Favoritos" else "Adicionar aos Favoritos",
+                        tint = if (isFav) Color(0xFFFF4D4D) else Color.White,
+                        modifier = Modifier
+                            .padding(6.dp)
+                            .size(16.dp)
+                    )
                 }
 
                 // Selo de Avaliação
@@ -1021,6 +1089,8 @@ private fun SeriesDetailsFullView(
     isLoadingDetails: Boolean,
     errorMessage: String?,
     isPlayingEpisode: Boolean = false,
+    isFav: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
     onBackToCatalog: () -> Unit,
     onSelectSeason: (Int) -> Unit,
     onSelectEpisode: (String, String) -> Unit,
@@ -1270,50 +1340,79 @@ private fun SeriesDetailsFullView(
                         "Assistir Série"
                     }
 
-                    OutlinedButton(
-                        onClick = {
-                            if (isPlayButtonEnabled && targetEpisodeToPlay != null) {
-                                onSelectEpisode(targetEpisodeToPlay.id, "E${targetEpisodeToPlay.episodeNum} • ${targetEpisodeToPlay.title}")
-                                onStartPlayingEpisode(targetEpisodeToPlay)
-                            }
-                        },
-                        enabled = isPlayButtonEnabled,
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (isPlayButtonEnabled) TvSecondaryBlue else TvSurfaceVariant,
-                            contentColor = if (isPlayButtonEnabled) Color.White else TvTextMuted,
-                            disabledContainerColor = TvSurfaceVariant,
-                            disabledContentColor = TvTextMuted
-                        ),
-                        border = BorderStroke(1.dp, if (isPlayButtonEnabled) TvFocusBorder else TvSurfaceVariant),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(44.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (isLoadingDetails) {
-                            CircularProgressIndicator(
-                                color = TvTextMuted,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Carregando episódios...",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        } else {
+                        OutlinedButton(
+                            onClick = {
+                                if (isPlayButtonEnabled && targetEpisodeToPlay != null) {
+                                    onSelectEpisode(targetEpisodeToPlay.id, "E${targetEpisodeToPlay.episodeNum} • ${targetEpisodeToPlay.title}")
+                                    onStartPlayingEpisode(targetEpisodeToPlay)
+                                }
+                            },
+                            enabled = isPlayButtonEnabled,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (isPlayButtonEnabled) TvSecondaryBlue else TvSurfaceVariant,
+                                contentColor = if (isPlayButtonEnabled) Color.White else TvTextMuted,
+                                disabledContainerColor = TvSurfaceVariant,
+                                disabledContentColor = TvTextMuted
+                            ),
+                            border = BorderStroke(1.dp, if (isPlayButtonEnabled) TvFocusBorder else TvSurfaceVariant),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(44.dp)
+                        ) {
+                            if (isLoadingDetails) {
+                                CircularProgressIndicator(
+                                    color = TvTextMuted,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Carregando episódios...",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Assistir Série",
+                                    tint = if (isPlayButtonEnabled) Color.White else TvTextMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = buttonLabel,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onToggleFavorite,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = TvSurfaceVariant,
+                                contentColor = if (isFav) Color(0xFFFF4D4D) else TvTextPrimary
+                            ),
+                            border = BorderStroke(1.dp, if (isFav) Color(0xFFFF4D4D) else TvSurfaceVariant),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(44.dp)
+                        ) {
                             Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "Assistir Série",
-                                tint = if (isPlayButtonEnabled) Color.White else TvTextMuted,
+                                imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = if (isFav) "Remover dos Favoritos" else "Adicionar aos Favoritos",
+                                tint = if (isFav) Color(0xFFFF4D4D) else TvTextPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = buttonLabel,
+                                text = if (isFav) "Favoritada" else "Favorito",
                                 fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }

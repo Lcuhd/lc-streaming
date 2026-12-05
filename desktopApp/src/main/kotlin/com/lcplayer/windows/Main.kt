@@ -521,7 +521,8 @@ private fun MainAppContent(
                         },
                         onLoadSessionProgress = { session ->
                             viewModel.getSessionProgress(session)
-                        }
+                        },
+                        onToggleFavorite = { streamId -> viewModel.toggleFavoriteVod(streamId) }
                     )
                 }
                 AppNavSection.SERIES -> {
@@ -550,7 +551,8 @@ private fun MainAppContent(
                         },
                         onPlayNextSeriesEpisode = { seriesId, epId ->
                             viewModel.playNextSeriesEpisode(seriesId, epId)
-                        }
+                        },
+                        onToggleFavorite = { seriesId -> viewModel.toggleFavoriteSeries(seriesId) }
                     )
                 }
                 AppNavSection.SETTINGS -> {
