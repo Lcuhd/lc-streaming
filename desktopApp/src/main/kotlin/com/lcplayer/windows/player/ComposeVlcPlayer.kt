@@ -40,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -275,6 +276,103 @@ fun ComposeVlcPlayer(
                     // Ignora exceções na liberação do player
                 }
             }
+        }
+    }
+
+    val currentOnToggleFullscreen = rememberUpdatedState(onToggleFullscreen)
+    var lastEscHandledTime by remember { mutableStateOf(0L) }
+
+    fun handleEscKey(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lastEscHandledTime < 400L) {
+            return true
+        }
+        lastEscHandledTime = now
+
+        if (isFullscreen) {
+            currentOnToggleFullscreen.value()
+            return true
+        }
+        return false
+    }
+
+    // Captura restrita de eventos de teclado (ESC) e mouse (duplo clique) no Toolkit AWT quando o Canvas nativo possui foco
+    DisposableEffect(playerComponent, isFullscreen) {
+        val comp = playerComponent
+        if (comp != null) {
+            val videoCanvas = try {
+                (comp as Any).javaClass.getMethod("videoSurfaceComponent").invoke(comp) as? java.awt.Component ?: comp
+            } catch (_: Throwable) {
+                comp
+            }
+
+            val mouseAdapter = object : java.awt.event.MouseAdapter() {
+                override fun mouseClicked(e: java.awt.event.MouseEvent?) {
+                    if (e != null && e.clickCount == 2 && javax.swing.SwingUtilities.isLeftMouseButton(e)) {
+                        currentOnToggleFullscreen.value()
+                    }
+                }
+            }
+
+            val awtEventListener = java.awt.event.AWTEventListener { event ->
+                if (event is java.awt.event.KeyEvent && event.id == java.awt.event.KeyEvent.KEY_PRESSED) {
+                    val src = event.source as? java.awt.Component
+                    if (src != null) {
+                        val playerWindow = try {
+                            javax.swing.SwingUtilities.getWindowAncestor(comp)
+                        } catch (_: Throwable) {
+                            null
+                        }
+
+                        val eventWindow = try {
+                            javax.swing.SwingUtilities.getWindowAncestor(src)
+                        } catch (_: Throwable) {
+                            null
+                        }
+
+                        val isDescendant = try {
+                            src == comp || src == videoCanvas || javax.swing.SwingUtilities.isDescendingFrom(src, comp)
+                        } catch (_: Throwable) {
+                            false
+                        }
+
+                        val isTargetWindow = if (playerWindow != null) {
+                            (eventWindow == playerWindow) || isDescendant
+                        } else {
+                            isDescendant
+                        }
+
+                        if (isTargetWindow) {
+                            if (event.keyCode == java.awt.event.KeyEvent.VK_ESCAPE) {
+                                handleEscKey()
+                            }
+                        }
+                    }
+                }
+            }
+
+            try {
+                videoCanvas.addMouseListener(mouseAdapter)
+            } catch (_: Throwable) {}
+
+            try {
+                java.awt.Toolkit.getDefaultToolkit().addAWTEventListener(
+                    awtEventListener,
+                    java.awt.AWTEvent.KEY_EVENT_MASK
+                )
+            } catch (_: Throwable) {}
+
+            onDispose {
+                try {
+                    videoCanvas.removeMouseListener(mouseAdapter)
+                } catch (_: Throwable) {}
+
+                try {
+                    java.awt.Toolkit.getDefaultToolkit().removeAWTEventListener(awtEventListener)
+                } catch (_: Throwable) {}
+            }
+        } else {
+            onDispose {}
         }
     }
 

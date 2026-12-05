@@ -174,13 +174,23 @@ fun main() = application {
     }
 
     val windowState = rememberWindowState(size = DpSize(1280.dp, 720.dp))
+    var previousPlacement by remember { mutableStateOf(WindowPlacement.Floating) }
 
     // Atualização reativa da propriedade windowState.placement para alternar o modo tela cheia do Windows
     LaunchedEffect(activeUiState.isFullscreen) {
-        windowState.placement = if (activeUiState.isFullscreen) {
-            WindowPlacement.Fullscreen
+        if (activeUiState.isFullscreen) {
+            if (windowState.placement != WindowPlacement.Fullscreen) {
+                previousPlacement = windowState.placement
+            }
+            windowState.placement = WindowPlacement.Fullscreen
         } else {
-            WindowPlacement.Floating
+            if (windowState.placement == WindowPlacement.Fullscreen) {
+                windowState.placement = if (previousPlacement == WindowPlacement.Maximized) {
+                    WindowPlacement.Maximized
+                } else {
+                    WindowPlacement.Floating
+                }
+            }
         }
     }
 
