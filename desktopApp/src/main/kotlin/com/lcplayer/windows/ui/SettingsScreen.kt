@@ -1,6 +1,7 @@
 package com.lcplayer.windows.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -18,6 +19,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -40,7 +43,8 @@ enum class SettingsCategory(
     ACCOUNT("Conta e Listas", "Gerenciamento de listas Xtream e sessão", Icons.AutoMirrored.Filled.List),
     PARENTAL("Controle dos Pais", "Proteção por PIN e restrição de conteúdo", Icons.Default.Lock),
     DEVICE("Dispositivo", "Identificação, Device ID e KEY", Icons.Default.Tv),
-    MAINTENANCE("Manutenção e Sobre", "Versão 0.1.0 e informações do sistema", Icons.Default.Info)
+    MAINTENANCE("Manutenção", "Opções de diagnóstico e manutenção do sistema", Icons.Default.Build),
+    ABOUT("Sobre o LCPlayer", "Informações do aplicativo, versão e licenças", Icons.Default.Info)
 }
 
 @Composable
@@ -88,8 +92,8 @@ fun SettingsScreen(
                 HorizontalDivider(color = TvSurfaceVariant, thickness = 1.dp)
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // As 6 Categorias na Sidebar Vertical
-                SettingsCategory.entries.forEach { category ->
+                // Categorias visíveis na Sidebar Vertical (Manutenção oculta para futuras versões)
+                SettingsCategory.entries.filter { it != SettingsCategory.MAINTENANCE }.forEach { category ->
                     SettingsSidebarButton(
                         label = category.title,
                         icon = category.icon,
@@ -161,6 +165,9 @@ fun SettingsScreen(
                     }
                     SettingsCategory.MAINTENANCE -> {
                         MaintenanceSettingsContent()
+                    }
+                    SettingsCategory.ABOUT -> {
+                        AboutAppContent()
                     }
                     else -> {
                         UnderDevelopmentContent(category = selectedCategory)
@@ -952,6 +959,75 @@ private fun MaintenanceSettingsContent() {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
+                    imageVector = Icons.Default.Build,
+                    contentDescription = null,
+                    tint = TvSecondaryBlue,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Diagnóstico e Manutenção do Sistema",
+                    color = TvTextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Text(
+                text = "Informações de manutenção e estado do sistema.",
+                color = TvTextSecondary,
+                fontSize = 13.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun AboutAppContent(
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = TvCardBackground,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, TvSurfaceVariant),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            // Cabeçalho com Logo do LCPlayer
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Image(
+                    painter = painterResource("lc_player_logo.png"),
+                    contentDescription = "LC Player Logo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.width(180.dp).height(56.dp)
+                )
+                Surface(
+                    color = TvSurfaceVariant,
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "LC Player • Windows",
+                        color = TvSecondaryBlue,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider(color = TvSurfaceVariant, thickness = 1.dp)
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
                     imageVector = Icons.Default.Info,
                     contentDescription = null,
                     tint = TvSecondaryBlue,
@@ -969,6 +1045,24 @@ private fun MaintenanceSettingsContent() {
             InfoRow(label = "Versão", value = "0.1.0 Beta")
             InfoRow(label = "Motor de Reprodução", value = "LibVLC / VLCJ (64-bit)")
             InfoRow(label = "Arquitetura", value = "Compose Multiplatform (Desktop)")
+
+            HorizontalDivider(color = TvSurfaceVariant, thickness = 1.dp)
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Agradecimentos e Licenciamento",
+                    color = TvTextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Agradecemos à Caprica Software Limited pela gentil doação da licença VLCJ utilizada no LCPlayer para Windows.",
+                    color = TvTextSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Normal,
+                    lineHeight = 18.sp
+                )
+            }
         }
     }
 }
