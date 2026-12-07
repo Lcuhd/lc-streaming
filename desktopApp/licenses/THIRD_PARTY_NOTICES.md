@@ -2180,3 +2180,41 @@ A configuração exata de compilação do binário distribuído permanece em ver
 
 Solicitações relacionadas aos códigos-fonte:
 suporte@lcstreaming.com.br
+
+## 14. Disponibilidade dos fontes GnuTLS, Nettle e GMP
+
+GnuTLS 3.8.13:
+- Versão identificada diretamente no binário libgnutls_plugin.dll.
+- SHA-512 conferido com o registro oficial da VideoLAN.
+- Código-fonte:
+https://github.com/Lcuhd/LCPlayer-ThirdParty-Sources/releases/tag/gnutls-3.8.13
+
+Nettle 3.10.2 e GMP 6.3.0:
+- Versões indicadas pelas regras oficiais de compilação do VLC 3.0.24.
+- SHA-512 de ambos os arquivos conferidos.
+- Códigos-fonte:
+https://github.com/Lcuhd/LCPlayer-ThirdParty-Sources/releases/tag/nettle-3.10.2-gmp-6.3.0
+
+A correspondência binária exata de Nettle e GMP, as configurações de compilação e as obrigações específicas de licenciamento permanecem em verificação.
+
+Solicitações relacionadas aos códigos-fonte:
+suporte@lcstreaming.com.br
+
+## 14. Disponibilidade dos fontes GnuTLS, Nettle e GMP
+
+GnuTLS 3.8.13:
+- Versão identificada diretamente no binário libgnutls_plugin.dll.
+- SHA-512 conferido com o registro oficial da VideoLAN.
+- Código-fonte:
+https://github.com/Lcuhd/LCPlayer-ThirdParty-Sources/releases/tag/gnutls-3.8.13
+
+Nettle 3.10.2 e GMP 6.3.0:
+- Versões indicadas pelas regras oficiais de compilação do VLC 3.0.24.
+- SHA-512 de ambos os arquivos conferidos.
+- Códigos-fonte:
+https://github.com/Lcuhd/LCPlayer-ThirdParty-Sources/releases/tag/nettle-3.10.2-gmp-6.3.0
+
+A correspondência binária exata de Nettle e GMP, as configurações de compilação e as obrigações específicas de licenciamento permanecem em verificação.
+
+Solicitações relacionadas aos códigos-fonte:
+suporte@lcstreaming.com.br
