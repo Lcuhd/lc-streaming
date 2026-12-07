@@ -388,6 +388,70 @@ Metadados da compilacao Windows x64:
 - OpenJDK25U-sbom_x64_windows_hotspot_25.0.5_8.json
 - OpenJDK25U-sbom_x64_windows_hotspot_25.0.5_8-metadata.json
 
+### Revisoes exatas da compilacao oficial
+
+- OpenJDK: tag jdk-25.0.5+8_adopt.
+- Codigo-fonte correspondente:
+  https://github.com/adoptium/jdk25u/commit/7ec19fb1eda7e42498b7ee4ebde29f77aa961a1c
+- Scripts de compilacao Temurin (v2026.10.01):
+  https://github.com/adoptium/temurin-build/commit/1cf43d7a3e77886bfea7d550a902e151a87d724d
+
+Metadados oficiais com os parametros de configuracao
+e compilacao:
+
+https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-sbom_x64_windows_hotspot_25.0.5_8-metadata.json
+
+### Geracao do runtime reduzido do LC Player Windows
+
+Runtime gerado com jlink do Eclipse Temurin
+OpenJDK 25.0.5+8-LTS para Windows x64.
+
+Modulos solicitados:
+
+- java.base
+- java.desktop
+- java.logging
+- jdk.crypto.ec
+
+Modulos adicionais resolvidos automaticamente:
+
+- java.datatransfer
+- java.xml
+- java.prefs
+
+Argumentos utilizados:
+
+    --add-modules java.base
+    --add-modules java.desktop
+    --add-modules java.logging
+    --add-modules jdk.crypto.ec
+    --strip-debug
+    --no-header-files
+    --no-man-pages
+    --strip-native-commands
+    --output runtime-lcplayer
+
+O diretorio de saida acima e ilustrativo e pode
+ser definido pelo usuario.
+
+### Oferta de fornecimento do codigo-fonte
+
+Nos termos da secao 3(b) da GNU GPL v2, o
+distribuidor do LC Player Windows oferece a
+qualquer terceiro, por pelo menos tres anos
+apos a ultima distribuicao do binario, uma
+copia completa do codigo-fonte correspondente
+do runtime Java, incluindo os scripts aplicaveis
+de compilacao e instalacao.
+
+O material sera fornecido gratuitamente por
+meio digital ou, quando solicitado em meio
+fisico, por valor nao superior ao custo de
+distribuicao fisica.
+
+Solicitacoes de codigo-fonte:
+suporte@lcstreaming.com.br
+
 ## 5. Skiko e Skia
 
 ### Skiko 0.150.2 - LICENSE
@@ -2053,7 +2117,6 @@ Texto oficial da licenca:
 https://www.mozilla.org/MPL/2.0/
 
 Arquivo-fonte publicado no repositorio do OkHttp 4.12.0:
-https://raw.githubusercontent.com/square/okhttp/parent-4.12.0/okhttp/src/test/resources/okhttp3/internal/publicsuffix/public_suffix_list.dat
-
+https://raw.githubusercontent.com/square/okhttp/40cb04338da423f7f73e83025717652ed35b7896/okhttp/src/test/resources/okhttp3/internal/publicsuffix/public_suffix_list.dat
 Projeto original:
 https://publicsuffix.org/
