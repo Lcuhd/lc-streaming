@@ -2135,3 +2135,23 @@ https://github.com/Lcuhd/LCPlayer-ThirdParty-Sources/releases/tag/vlc-3.0.24-lib
 Solicitacoes de codigo-fonte:
 
 suporte@lcstreaming.com.br
+## 11. Distribuicao LibVLC para Windows
+
+Componente: VideoLAN.LibVLC.Windows 3.0.24
+Fornecedor: VideoLAN
+Licenca declarada pelo pacote: LGPL-2.1-or-later
+Arquitetura utilizada: x64
+
+Pacote oficial:
+https://www.nuget.org/packages/VideoLAN.LibVLC.Windows/3.0.24
+
+Arquivo: videolan.libvlc.windows.3.0.24.nupkg
+
+SHA-256:
+3DA3F37EE2B2B10E5C788D830A3B513658C36521EA1B0F966ED86EB69F41EF3C
+
+Texto oficial da licenca LGPL 2.1:
+https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+
+Codigo-fonte do projeto:
+https://code.videolan.org/videolan/vlc

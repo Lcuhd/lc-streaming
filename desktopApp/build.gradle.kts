@@ -54,3 +54,27 @@ compose.desktop {
     }
   }
 }
+
+// Preparacao e validacao do LibVLC LGPL para Windows
+if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+    val prepareVlcResources = tasks.register<Exec>("prepareVlcResources") {
+        group = "distribution"
+        description = "Prepara e valida o LibVLC LGPL 3.0.24 x64"
+
+        commandLine(
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            layout.projectDirectory
+                .file("packaging/msix/Prepare-VlcResources.ps1")
+                .asFile.absolutePath
+        )
+    }
+
+    tasks.matching {
+        it.name == "prepareAppResources"
+    }.configureEach {
+        dependsOn(prepareVlcResources)
+    }
+}
