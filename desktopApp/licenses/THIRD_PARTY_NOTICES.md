@@ -2155,3 +2155,28 @@ https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
 
 Codigo-fonte do projeto:
 https://code.videolan.org/videolan/vlc
+
+## 12. Direitos do usuario — componentes LGPL
+
+A LC Streaming permite a modificacao do LC Player para uso proprio do usuario e a engenharia reversa necessaria para depurar essas modificacoes, conforme a secao 6 da GNU LGPL 2.1.
+
+O usuario pode substituir as bibliotecas LGPL por versoes modificadas e compativeis, respeitando os termos das respectivas licencas.
+
+Nenhuma restricao contratual do LC Player limita os direitos concedidos pelas licencas de seus componentes de terceiros.
+
+Os demais componentes proprietarios permanecem sujeitos aos seus respectivos direitos autorais.
+
+## 13. Disponibilidade dos fontes FFmpeg
+
+- Componente: FFmpeg 8.1.2.
+- Versão interna libavcodec: 62.28.102.
+- Declaração de licença encontrada no binário: GNU LGPL 2.1 ou posterior.
+- Arquivo: ffmpeg-8.1.2.tar.xz.
+- SHA-512 conferido com o checksum oficial da VideoLAN para VLC 3.0.24.
+- Código-fonte disponibilizado em:
+https://github.com/Lcuhd/LCPlayer-ThirdParty-Sources/releases/tag/ffmpeg-8.1.2
+
+A configuração exata de compilação do binário distribuído permanece em verificação.
+
+Solicitações relacionadas aos códigos-fonte:
+suporte@lcstreaming.com.br
