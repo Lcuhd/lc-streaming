@@ -2120,3 +2120,18 @@ Arquivo-fonte publicado no repositorio do OkHttp 4.12.0:
 https://raw.githubusercontent.com/square/okhttp/40cb04338da423f7f73e83025717652ed35b7896/okhttp/src/test/resources/okhttp3/internal/publicsuffix/public_suffix_list.dat
 Projeto original:
 https://publicsuffix.org/
+
+## 10. Disponibilidade dos fontes VLC e libbluray
+
+Arquivos-fonte originais disponibilizados:
+
+- VLC 3.0.24
+- libbluray 1.4.1
+
+Repositorio publico de distribuicao:
+
+https://github.com/Lcuhd/LCPlayer-ThirdParty-Sources/releases/tag/vlc-3.0.24-libbluray-1.4.1
+
+Solicitacoes de codigo-fonte:
+
+suporte@lcstreaming.com.br
